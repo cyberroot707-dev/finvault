@@ -540,6 +540,38 @@ function transferVia(st, monoAcc, other, out, currency) {
   return out ? { t: 'x', acc: monoAcc, to: a.id } : { t: 'x', acc: a.id, to: monoAcc };
 }
 
+// Підписи, якими Моно позначає будь-який переказ (і людям теж) — правило на них сховало б справжні перекази
+const GENERIC_DESC_RE = /^(переказ|переказ на картку|переказ з картки|на картку|з картки|поповнення|поповнення картки|card transfer|p2p|transfer)$/;
+export const isGenericDesc = (key) => GENERIC_DESC_RE.test(String(key || '').trim());
+
+/**
+ * Чи спрацює правило «опис → переказ на мій рахунок»: { n, works, warn } — скільки операцій з таким описом,
+ * скільки з них правило перетворить на переказ, і пояснення, якщо щось не так.
+ */
+export function transferRuleStatus(st, records, key, rule) {
+  const ops = records.filter((r) => r.src === 'mono' && ruleKey(monoDesc(r)) === key);
+  const target = accountById(st, rule.to);
+  let works = 0;
+  let same = 0;
+  let otherCur = 0;
+  for (const r of ops) {
+    // картка Моно, де сталася операція (у вже перетвореного переказу — та сторона, що з Моно)
+    const monoAcc = r.t === 'x' ? (accountById(st, r.acc)?.mono ? r.acc : r.to) : r.acc;
+    const cur = r.t === 'x' && monoAcc === r.to ? (r.c2 || r.c) : r.c;
+    if (!target) continue;
+    if (target.id === monoAcc) same++;
+    else if (target.currency !== cur) otherCur++;
+    else works++;
+  }
+  let warn = null;
+  if (!target) warn = 'Рахунок, на який вказує правило, видалено — правило не діє.';
+  else if (isGenericDesc(key)) warn = 'Надто загальний опис: так Моно підписує й перекази іншим людям. Правило сховало б їх як «мої». Краще прибрати.';
+  else if (ops.length && !works && same) warn = `Не діє: ці операції і так на «${target.name}» — переказ із картки на неї ж саму не буває. Прибери правило.`;
+  else if (ops.length && !works && otherCur) warn = 'Не діє: інша валюта. Перекази між своїми картками Моно (зокрема ₴ → $) склеюються самі, без правил. Прибери правило.';
+  else if (!ops.length) warn = 'Операцій з таким описом ще немає — спрацює, коли з’являться.';
+  return { n: ops.length, works, warn };
+}
+
 /** Як розкласти вже збережену операцію Моно зараз: { cat } або переказ { t: 'x', acc, to }. */
 function classifyStored(st, r) {
   const desc = monoDesc(r);

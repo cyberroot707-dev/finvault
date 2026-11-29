@@ -493,13 +493,17 @@ function openOwnCards() {
     })();
   }
 
-  function pickAccount(label, currency, onPick) {
+  async function pickAccount(key, label, currency, onPick) {
+    if (M.isGenericDesc(key) && !(await confirmDialog(`«${label}» — так Моно підписує й перекази іншим людям. Точно всі вони — тобі на свою картку?`))) return;
+    // картки, на яких ці операції і так відбуваються, не пропонуємо: переказ «з картки на неї ж» не буває
+    const own = new Set(state.records.filter((r) => r.src === 'mono' && M.ruleKey(M.monoDesc(r)) === key).map((r) => r.acc));
     const pick = openSheet('Куди ці перекази?');
-    const options = st.accounts.filter((a) => !a.archived && a.currency === currency);
+    const options = st.accounts.filter((a) => !a.archived && a.currency === currency && !own.has(a.id));
     pick.body.append(
-      h('p', { class: 'hint' }, `«${label}» — це твій рахунок:`),
+      h('p', { class: 'hint' }, `«${label}» — це гроші між тобою і твоїм рахунком:`),
       ...options.map((a) => h('button', { class: 'list-row', onclick: () => { pick.close(); onPick(a.id); } }, h('span', { class: 'grow' }, a.name))),
-      h('p', { class: 'hint small' }, 'Немає потрібного? Додай рахунок у Налаштування → Рахунки (тієї ж валюти).'));
+      options.length ? null : h('p', {}, 'Немає жодного іншого рахунку в цій валюті.'),
+      h('p', { class: 'hint small' }, 'Немає потрібного? Додай рахунок у Налаштування → Рахунки (тієї ж валюти). Перекази між картками Моно, зокрема ₴ → $, правил не потребують — вони склеюються самі.'));
   }
 
   /** Усі операції з цим отримувачем: дата, час, картка, сума — щоб згадати, чи це був ти. */
@@ -563,7 +567,10 @@ function openOwnCards() {
     const addBtn = h('button', { class: 'btn small', type: 'submit' }, 'Додати');
 
     sheet.body.replaceChildren(
-      h('p', { class: 'hint' }, 'Переказ між своїми картками — не витрата і не дохід. Тут видно, кому ти переказував; познач, які з них — це ти.'),
+      h('div', { class: 'card' },
+        h('p', {}, 'Як це працює'),
+        h('p', { class: 'hint small' }, 'Моно підписує кожен переказ, напр. «Від: Іван П.» або «Приват я». Правило каже застосунку: операції з таким підписом — це мої гроші між моїми рахунками, тож не рахувати їх ні витратою, ні доходом. Правило діє в обидва боки й на старі операції.'),
+        h('p', { class: 'hint small' }, 'Правило НЕ потрібне, якщо обидві картки — Моно і підключені (зокрема ₴ → $): такі перекази склеюються самі. Не став правило на загальний підпис на кшталт «Переказ на картку» — так Моно підписує й перекази іншим людям.')),
       h('div', { class: 'field-label' }, 'Рахується само'),
       h('div', { class: 'card' },
         h('p', { class: 'hint small' }, `🏦 Між підключеними картками Моно (зокрема ₴ → $)${monoCards ? `: ${monoCards}` : ''}.`),
@@ -575,7 +582,7 @@ function openOwnCards() {
         ? h('div', { class: 'card' }, cand.map((g) => h('div', { class: 'list-row' },
           h('button', { class: 'grow link-row', onclick: () => showOps(g.key, g.label) },
             g.label, h('span', { class: 'hint small' }, `  ×${g.n} · ${g.last ? R.fmtDate(g.last) : ''} ›`)),
-          h('button', { class: 'btn small', onclick: (e) => { const b = e.currentTarget; pickAccount(g.label, g.c, (acc) => addRule(g.key, g.label, acc, b)); } }, 'Це я'))))
+          h('button', { class: 'btn small', onclick: (e) => { const b = e.currentTarget; pickAccount(g.key, g.label, g.c, (acc) => addRule(g.key, g.label, acc, b)); } }, 'Це я'))))
         : h('p', { class: 'hint small' }, 'Немає отримувачів, яких ще не розібрано.'),
       catRules.length ? h('div', { class: 'field-label' }, 'Правила категорій («Запам’ятати»)') : null,
       catRules.length ? h('div', { class: 'card' }, catRules.map(([key, r]) => h('div', { class: 'list-row' },
@@ -583,9 +590,16 @@ function openOwnCards() {
         h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕')))) : null,
       h('div', { class: 'field-label' }, 'Мої картки (правила)'),
       rules.length
-        ? h('div', { class: 'card' }, rules.map(([key, r]) => h('div', { class: 'list-row' },
-          h('button', { class: 'grow link-row', onclick: () => showOps(key, key) }, `«${key}» → ${M.accountName(st, r.to) || '?'} ›`),
-          h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕'))))
+        ? h('div', { class: 'card' }, rules.map(([key, r]) => {
+          const status = M.transferRuleStatus(st, state.records, key, r);
+          return h('div', { class: 'rule-item' },
+            h('div', { class: 'list-row' },
+              h('button', { class: 'grow link-row', onclick: () => showOps(key, key) }, `«${key}» → ${M.accountName(st, r.to) || '?'} ›`),
+              h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕')),
+            status.warn && status.n && !status.works || !M.accountById(st, r.to) || M.isGenericDesc(key)
+              ? h('p', { class: 'rule-warn' }, '⚠️ ' + status.warn)
+              : h('p', { class: 'hint small' }, status.n ? `✅ Діє: ${status.works} з ${status.n} операцій — переказ, не витрата і не дохід.` : status.warn));
+        }))
         : h('p', { class: 'hint small' }, 'Поки немає.'),
       h('form', {
         class: 'inline-form',

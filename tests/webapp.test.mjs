@@ -551,6 +551,25 @@ ok('CSV експорт (з коментарями)');
     ['x', 'm1', 'mUSD', 4150, 'UAH', 100, 'USD', 'e1', 'e2']);
   assert.match(merged.n, /обмін валют/);
   ok('свої картки Моно: переказ ₴ → $ склеюється в один переказ з обміном (за сумою операції у валюті)');
+
+  // перевірка правил «Мої картки»: які не діють і чому
+  const st2 = M.mergeSettings(null);
+  st2.accounts.push({ id: 'blk', name: '🖤 Моно ••0554', currency: 'UAH', start: 0, mono: 'a1' },
+    { id: 'usd', name: '🖤 Моно ••3272 USD', currency: 'USD', start: 0, mono: 'a2' });
+  const ops = [
+    { id: '1', t: 'i', src: 'mono', acc: 'blk', a: 4150, c: 'UAH', n: 'З доларової картки', cat: 'x' },
+    { id: '2', t: 'i', src: 'mono', acc: 'blk', a: 9000, c: 'UAH', n: 'Від: Ivanenko Ivan', cat: 'x' },
+    { id: '3', t: 'e', src: 'mono', acc: 'blk', a: 500, c: 'UAH', n: 'Переказ на картку', cat: 'x' },
+  ];
+  const sameCard = M.transferRuleStatus(st2, ops, 'з доларової картки', { t: 'x', to: 'blk' });
+  assert.deepEqual([sameCard.n, sameCard.works], [1, 0]);
+  assert.match(sameCard.warn, /Не діє: ці операції і так на/);
+  assert.match(M.transferRuleStatus(st2, ops, 'з доларової картки', { t: 'x', to: 'usd' }).warn, /інша валюта/);
+  const good = M.transferRuleStatus(st2, ops, 'від: ivanenko ivan', { t: 'x', to: 'privat' });
+  assert.deepEqual([good.n, good.works, good.warn], [1, 1, null]);
+  assert.ok(M.isGenericDesc('переказ на картку') && !M.isGenericDesc('від: ivanenko ivan'));
+  assert.match(M.transferRuleStatus(st2, ops, 'переказ на картку', { t: 'x', to: 'privat' }).warn, /Надто загальний/);
+  ok('«Мої картки»: правило на ту саму картку / іншу валюту — «не діє», загальний опис — попередження');
 }
 
 // ---------- Екран картки: операції по днях, залишок на кінець дня, «де витрачено» ----------

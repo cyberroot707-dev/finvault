@@ -465,3 +465,6 @@ html.theme-black .quick, html.theme-black .acc-chip { box-shadow: none; }
 .list-row .link-row { flex: 1; }
 .cat-row.on .cat-name { font-weight: 700; }
 .cat-row.on .bar-track { outline: 1px solid var(--accent); }
+.rule-item + .rule-item { border-top: 1px solid var(--sep); }
+.rule-item .list-row { border-top: 0; }
+.rule-warn { margin: -4px 0 8px; font-size: 13px; color: var(--expense); }
