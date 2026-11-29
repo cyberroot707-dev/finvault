@@ -8,7 +8,7 @@ observability = { enabled = false }
 
 [vars]
 # Адреса застосунку на GitHub Pages, напр. https://username.github.io
-ALLOWED_ORIGINS = ""
+ALLOWED_ORIGINS = "https://cyberroot707-dev.github.io"
 TELEGRAM_ENV = "prod"
 INIT_DATA_MAX_AGE = "86400"
 # Запасний шлях до Монобанку через Worker ("0" — вимкнути)
