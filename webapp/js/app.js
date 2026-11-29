@@ -18,6 +18,8 @@ import { renderHistory } from './history.js';
 import { renderSettings, codeBlock } from './settings.js';
 import { openEditor } from './editor.js';
 import { checkRecords, remember } from './guard.js';
+import { updateIfNeeded, latestVersion, isNewer, reloadTo } from './update.js';
+import { VERSION } from './version.js';
 
 const IN_TG = !!tg?.initData;
 
@@ -358,8 +360,11 @@ async function boot() {
     return;
   }
   authScreen('⏳', 'Завантаження…', null);
+  // паралельно перевіряємо, чи не лежить на сайті новіша версія (кеш Telegram / GitHub Pages)
+  const updating = CONFIG.LOCAL ? Promise.resolve(false) : updateIfNeeded();
   try {
-    const v = await api.getVault();
+    const [v, reloading] = await Promise.all([api.getVault(), updating]);
+    if (reloading) return; // сторінка вже перезавантажується на нову версію
     state.meta = v.exists ? v.meta : null;
     state.backupAt = v.backup_at ?? null;
     state.photos = v.photos ?? null;
@@ -372,10 +377,18 @@ async function boot() {
 for (const ev of ['pointerdown', 'keydown', 'input', 'scroll']) {
   document.addEventListener(ev, () => { state.lastActive = Date.now(); }, { passive: true, capture: true });
 }
+let lastUpdateCheck = Date.now();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   checkIdle();
   if (state.dek && state.settings?.mono) importInbox().catch(() => {});
+  // застосунок довго висів відкритим — раз на 30 хв питаємо, чи є оновлення (без примусового перезавантаження)
+  if (!CONFIG.LOCAL && Date.now() - lastUpdateCheck > 30 * 60_000) {
+    lastUpdateCheck = Date.now();
+    latestVersion().then((latest) => {
+      if (latest && isNewer(latest, VERSION)) toast(`Є нова версія v${latest}`, '', { label: 'Оновити', fn: () => reloadTo(latest) });
+    }).catch(() => {});
+  }
 });
 setInterval(checkIdle, 10_000);
 

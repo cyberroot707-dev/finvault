@@ -488,6 +488,23 @@ ok('CSV експорт (з коментарями)');
   assert.equal(appV, file, `webapp/js/version.js (${appV}) ≠ VERSION (${file}) — онови номер у застосунку`);
   assert.equal(workerV, file, `worker/src/version.js (${workerV}) ≠ VERSION (${file}) — онови номер на сервері`);
   ok(`версія ${file} однакова у VERSION, застосунку і Worker`);
+
+  // самооновлення: порівняння версій
+  const U = await import('../webapp/js/update.js');
+  assert.ok(U.isNewer('4.2.1', '4.2.0') && U.isNewer('4.10.0', '4.9.9') && U.isNewer('5.0.0', '4.99.99'));
+  assert.ok(!U.isNewer('4.2.0', '4.2.0') && !U.isNewer('4.1.9', '4.2.0'));
+  // деплой (pages.yml) дописує ?v= до кожного імпорту — тому всі імпорти мають бути саме from './x.js'
+  const { readdirSync } = await import('node:fs');
+  const dir = new URL('../webapp/js/', import.meta.url);
+  for (const f of readdirSync(dir).filter((x) => x.endsWith('.js'))) {
+    const src = readFileSync(new URL(f, dir), 'utf8');
+    for (const m of src.matchAll(/^\s*import\b[^;]*?from\s+(['"])([^'"]+)\1/gms)) {
+      assert.match(m[2], /^\.\/[A-Za-z0-9_-]+\.js$/, `${f}: імпорт «${m[2]}» має бути у вигляді './назва.js' в одинарних лапках`);
+      assert.equal(m[1], "'", `${f}: імпорт «${m[2]}» — лише в одинарних лапках`);
+    }
+    assert.ok(!/\bimport\s*\(/.test(src), `${f}: динамічний import() не отримає версію при деплої`);
+  }
+  ok('самооновлення: порівняння версій; усі імпорти отримають ?v= при деплої');
 }
 
 console.log(`\nУсі ${n} перевірок пройдено`);

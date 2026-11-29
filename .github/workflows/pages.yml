@@ -5,7 +5,7 @@ name: Deploy Mini App to GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ["webapp/**", ".github/workflows/pages.yml"]
+    paths: ["webapp/**", "VERSION", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v5
+      # Нова адреса кожного файлу на кожен деплой: інакше Telegram і GitHub Pages віддають старі модулі з кешу.
+      # Тест (tests/webapp.test.mjs) стежить, щоб усі імпорти мали вигляд from './x.js' і заміна ловила кожен.
+      - name: Версія в адресах файлів
+        run: |
+          V="$(tr -d '[:space:]' < VERSION)-${GITHUB_SHA::7}"
+          sed -i -E "s#from '(\./[A-Za-z0-9_-]+\.js)'#from '\1?v=$V'#g" webapp/js/*.js
+          sed -i -E "s#(src=\"js/app\.js)\"#\1?v=$V\"#; s#(href=\"style\.css)\"#\1?v=$V\"#" webapp/index.html
+          grep -q "js/app.js?v=$V" webapp/index.html
+          if grep -hoE "from '[^']+'" webapp/js/*.js | grep -v "?v=$V'"; then echo "Не всі імпорти отримали версію"; exit 1; fi
+          echo "Версія в адресах: $V"
       - uses: actions/upload-pages-artifact@v5
         with:
           path: webapp
