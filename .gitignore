@@ -1,0 +1,11 @@
+# локальні бази емулятора і службові файли
+worker/.dev/
+.wrangler/
+node_modules/
+backup/out/
+*.db
+*.db-wal
+*.db-shm
+.dev.vars
+__pycache__/
+.DS_Store

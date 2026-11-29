@@ -1,0 +1,13 @@
+{
+  "name": "finvault-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node dev/server.mjs",
+    "test": "node --test",
+    "deploy": "npx wrangler deploy"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}

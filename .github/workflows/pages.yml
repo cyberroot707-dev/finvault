@@ -1,0 +1,32 @@
+# Публікує папку webapp/ на GitHub Pages при кожному push у main.
+# Увімкни: Settings → Pages → Source: GitHub Actions
+name: Deploy Mini App to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["webapp/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: webapp
+      - id: deployment
+        uses: actions/deploy-pages@v5

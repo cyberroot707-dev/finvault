@@ -1,0 +1,34 @@
+# НЕОБОВʼЯЗКОВО: щонеділі ввечері бот нагадує глянути тижневий звіт.
+# Повідомлення без жодних даних — лише кнопка, що відкриває Mini App.
+# Токен бота живе в GitHub Secrets, а НЕ на спільному сервері.
+# Налаштування: Settings → Secrets and variables → Actions:
+#   Secrets:   BOT_TOKEN, CHAT_ID (твій Telegram ID)
+#   Variables: WEBAPP_URL (адреса Mini App на GitHub Pages)
+# Поки секретів немає — workflow нічого не робить.
+name: Weekly reminder
+
+on:
+  schedule:
+    - cron: "0 17 * * 0" # неділя, 19:00 за Києвом взимку (20:00 влітку)
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    env:
+      BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+      CHAT_ID: ${{ secrets.CHAT_ID }}
+      WEBAPP_URL: ${{ vars.WEBAPP_URL }}
+    steps:
+      - name: Send reminder
+        run: |
+          if [ -z "$BOT_TOKEN" ] || [ -z "$CHAT_ID" ] || [ -z "$WEBAPP_URL" ]; then
+            echo "Секрети не задані — пропускаю"; exit 0
+          fi
+          MARKUP=$(printf '{"inline_keyboard":[[{"text":"📊 Відкрити звіт","web_app":{"url":"%s"}}]]}' "$WEBAPP_URL")
+          curl -sf -X POST "https://api.telegram.org/bot${BOT_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${CHAT_ID}" \
+            --data-urlencode "text=Тиждень завершився. Глянь, куди пішли гроші 👀" \
+            --data-urlencode "reply_markup=${MARKUP}" > /dev/null

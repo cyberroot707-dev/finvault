@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="uk" class="theme-black">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Жорсткий CSP: скрипти тільки з цього сайту і telegram.org, нічого інлайн, жодних сторонніх CDN -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://telegram.org; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https: http://127.0.0.1:8787 http://localhost:8787; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="dark light">
+  <title>Мої фінанси</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <noscript>Потрібен JavaScript.</noscript>
+</body>
+</html>

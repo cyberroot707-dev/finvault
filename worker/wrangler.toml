@@ -1,0 +1,38 @@
+# Cloudflare Worker для FinVault. Інструкція: README.md → «Деплой».
+name = "finvault"
+main = "src/index.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+# Без логів запитів: Cloudflare однаково не бачить даних, але й метадані зайві
+observability = { enabled = false }
+
+[vars]
+# Адреса застосунку на GitHub Pages, напр. https://username.github.io
+ALLOWED_ORIGINS = ""
+TELEGRAM_ENV = "prod"
+INIT_DATA_MAX_AGE = "86400"
+# Запасний шлях до Монобанку через Worker ("0" — вимкнути)
+MONO_PROXY = "1"
+# Місце під фото (МБ). База фото D1 на безкоштовному плані — до 500 МБ на всіх.
+# Адмін — перший ID в ALLOWED_USER_IDS (тобто ти): особистого ліміту немає, доступна вся база.
+# Щоб адміном був хтось інший — розкоментуй ADMIN_USER_IDS.
+# ADMIN_USER_IDS = ""
+# PHOTO_QUOTA_MB — ліміт для кожного іншого (друзів): 70 МБ ≈ 130–170 фото.
+# PHOTO_TOTAL_MB — стеля на всю базу (≈20 МБ запасу на службові дані SQLite).
+PHOTO_QUOTA_MB = "70"
+PHOTO_TOTAL_MB = "480"
+
+# Секрети НЕ пишемо сюди, а задаємо командою:
+#   npx wrangler secret put BOT_ID            (цифри ДО двокрапки в токені бота)
+#   npx wrangler secret put ALLOWED_USER_IDS  (твій Telegram ID першим, далі друзі через кому)
+#   npx wrangler secret put BACKUP_TOKEN
+
+[[d1_databases]]
+binding = "DB"
+database_name = "finvault"
+database_id = "3ae90177-8714-48eb-9689-ac9fce21bd03"
+
+[[d1_databases]]
+binding = "PHOTOS"
+database_name = "finvault-photos"
+database_id = "efb8ede4-025d-421d-b4c2-6fbb905ca3a7"

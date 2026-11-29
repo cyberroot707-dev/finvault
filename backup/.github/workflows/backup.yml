@@ -1,0 +1,60 @@
+# Щоденний бекап FinVault. Цей файл живе в ОКРЕМОМУ ПРИВАТНОМУ репозиторії (напр. finvault-backup).
+# Секрети: Settings → Secrets and variables → Actions → New repository secret
+#   WORKER_URL, BACKUP_TOKEN, TG_BOT_TOKEN, TG_CHAT_ID  (обов'язкові)
+#   RCLONE_CONFIG  (необов'язково: копія ще й на Google Drive, див. README)
+name: FinVault backup
+
+on:
+  schedule:
+    - cron: '17 1 * * *' # щодня о 01:17 UTC = 03:17 за Києвом узимку (04:17 влітку)
+  workflow_dispatch: # кнопка «Run workflow» — бекап зараз
+
+permissions:
+  contents: write # щоб зберегти state.json (який фото вже надіслано)
+
+concurrency:
+  group: finvault-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      HAS_RCLONE: ${{ secrets.RCLONE_CONFIG != '' }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Бекап у Telegram
+        env:
+          WORKER_URL: ${{ secrets.WORKER_URL }}
+          BACKUP_TOKEN: ${{ secrets.BACKUP_TOKEN }}
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+        run: node backup.mjs
+
+      - name: Копія на Google Drive (якщо налаштовано)
+        if: env.HAS_RCLONE == 'true'
+        env:
+          RCLONE_CONFIG_TEXT: ${{ secrets.RCLONE_CONFIG }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONFIG_TEXT" > ~/.config/rclone/rclone.conf
+          # copy (не sync!): на Drive нічого не видаляється, навіть якщо на сервері все зникне
+          rclone copy out/ gdrive:FinVault --ignore-existing
+          rm -f ~/.config/rclone/rclone.conf
+
+      - name: Зберегти стан
+        if: always()
+        run: |
+          git config user.name "finvault-backup"
+          git config user.email "finvault-backup@users.noreply.github.com"
+          git add state.json 2>/dev/null || exit 0
+          git diff --cached --quiet && exit 0
+          git commit -m "backup state $(date -u +%F)"
+          git push
