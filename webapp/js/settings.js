@@ -3,7 +3,7 @@ import * as C from './crypto.js';
 import * as M from './model.js';
 import * as R from './reports.js';
 import { api } from './api.js';
-import { state, saveSettings, nav, money } from './store.js';
+import { state, saveSettings, saveRecord, nav, money } from './store.js';
 import { h, tg, ver, toast, openSheet, busy, haptic, confirmDialog, select, section, copyText } from './ui.js';
 import {
   getDeviceLock, createPin, createAuto, createBio, disableDeviceLock, pinCreator, bioInfo, bioName, bioOpenSettings, MODES, setPinSkipped,
@@ -425,23 +425,62 @@ function openSafeCreate() {
   amount.focus();
 }
 
+/** Вікно категорії: перейменувати (зі старими записами), сховати або показати. */
+function openCategory(t, cat) {
+  const st = state.settings;
+  const hidden = M.isHiddenCat(st, t, cat);
+  const count = state.records.filter((r) => r.t === t && r.cat === cat).length;
+  const sheet = openSheet(t === 'e' ? 'Категорія витрат' : 'Категорія доходів');
+  const input = h('input', { type: 'text', maxlength: 40, value: cat, 'aria-label': 'Назва категорії' });
+  const renameBtn = h('button', { class: 'btn primary', type: 'submit' }, 'Перейменувати');
+  sheet.body.append(
+    h('form', {
+      onsubmit: (e) => {
+        e.preventDefault();
+        const name = input.value.trim().replace(/\s+/g, ' ');
+        if (!name || name === cat) { sheet.close(); return; }
+        if (st.categories[t].includes(name)) { toast('Така категорія вже є', 'err'); return; }
+        busy(renameBtn, 'Перейменовую…', async () => {
+          const match = M.renameCategory(st, t, cat, name);
+          await saveSettings();
+          const recs = state.records.filter(match);
+          for (let i = 0; i < recs.length; i++) {
+            renameBtn.textContent = `Записи ${i + 1} з ${recs.length}…`;
+            await saveRecord({ ...recs[i], cat: name }, recs[i].id);
+          }
+          sheet.close();
+          nav.rerender();
+          toast(`Перейменовано${recs.length ? `, записів: ${recs.length}` : ''}`);
+        });
+      },
+    },
+    h('div', { class: 'field-label' }, 'Назва'), input,
+    h('p', { class: 'hint small' }, count ? `Нова назва буде і в ${count} старих записах.` : 'Записів із цією категорією ще немає.'),
+    renameBtn),
+    h('button', {
+      type: 'button', class: 'btn ghost',
+      onclick: () => {
+        const list = st.ui.hiddenCats[t];
+        st.ui.hiddenCats[t] = hidden ? list.filter((x) => x !== cat) : [...list, cat];
+        saveSettings().catch((e) => toast(e.message, 'err'));
+        sheet.close();
+        nav.rerender();
+      },
+    }, hidden ? '👁 Показати в редакторі' : '🙈 Сховати з редактора'));
+}
+
 function categoriesSection(root) {
   const st = state.settings;
   for (const [t, title] of [['e', 'Категорії витрат'], ['i', 'Категорії доходів']]) {
     const input = h('input', { type: 'text', maxlength: 40, placeholder: 'Нова категорія' });
     root.append(...section(title,
-      h('p', { class: 'hint small' }, 'Дотик — сховати або показати (старі записи лишаються), ✕ — видалити.'),
+      h('p', { class: 'hint small' }, 'Дотик — перейменувати, сховати або показати; ✕ — видалити.'),
       h('div', { class: 'chips' }, st.categories[t].map((cat) => {
         const hidden = M.isHiddenCat(st, t, cat);
         return h('span', { class: `chip removable${hidden ? ' hidden-cat' : ''}` },
           h('button', {
-            class: 'chip-toggle', 'aria-label': hidden ? `Показати ${cat}` : `Сховати ${cat}`,
-            onclick: () => {
-              const list = st.ui.hiddenCats[t];
-              st.ui.hiddenCats[t] = hidden ? list.filter((x) => x !== cat) : [...list, cat];
-              saveSettings().catch((e) => toast(e.message, 'err'));
-              nav.rerender();
-            },
+            class: 'chip-toggle', 'aria-label': `Змінити ${cat}`,
+            onclick: () => openCategory(t, cat),
           }, hidden ? `🙈 ${cat}` : cat),
           h('button', {
             class: 'chip-del', 'aria-label': `Видалити ${cat}`,

@@ -7,20 +7,49 @@ import { h, tg, ver, toast, openSheet, confirmDialog, openLink } from './ui.js';
 
 const urlCache = new Map(); // id → objectURL розшифрованого фото (лише поки сейф відкритий)
 
+const isHeic = (b) => {
+  const brand = String.fromCharCode(...b.subarray(4, 12));
+  return /^ftyp(heic|heix|hevc|hevx|heim|heis|mif1|msf1)/.test(brand);
+};
+
+function loadImg(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('decode'));
+    img.src = src;
+  });
+}
+
 async function decodeImage(file) {
+  // Android WebView (Telegram) інколи віддає «лінивий» файл з камери, який потім не читається.
+  // Тому одразу копіюємо байти в пам'ять і далі працюємо з копією.
+  let bytes;
+  try { bytes = new Uint8Array(await file.arrayBuffer()); } catch { bytes = new Uint8Array(0); }
+  if (!bytes.length) throw new Error('Телефон не віддав фото. Спробуй ще раз або вибери знімок із галереї');
+  if (isHeic(bytes)) throw new Error('Формат HEIC не підтримується. Увімкни в камері формат JPEG або зроби скріншот фото');
+  const blob = new Blob([bytes], { type: file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg' });
   try {
-    return await createImageBitmap(file);
+    return await createImageBitmap(blob);
+  } catch { /* далі запасні шляхи */ }
+  const url = URL.createObjectURL(blob);
+  try {
+    return await loadImg(url);
   } catch {
-    // запасний шлях для форматів, які createImageBitmap не тягне
-    const url = URL.createObjectURL(file);
+    // останній шлях: data: URL (деякі WebView не декодують blob:)
+    const dataUrl = await new Promise((res, rej) => {
+      const r = new FileReader();
+      r.onload = () => res(r.result);
+      r.onerror = () => rej(r.error);
+      r.readAsDataURL(blob);
+    });
     try {
-      const img = new Image();
-      img.src = url;
-      await img.decode();
-      return img;
-    } finally {
-      URL.revokeObjectURL(url);
+      return await loadImg(dataUrl);
+    } catch {
+      throw new Error('Не вдалося відкрити фото. Спробуй інший знімок або зроби скріншот і додай його');
     }
+  } finally {
+    URL.revokeObjectURL(url);
   }
 }
 

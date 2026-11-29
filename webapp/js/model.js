@@ -115,6 +115,23 @@ export function mergeSettings(raw) {
 export const shown = (st, key) => !st.ui?.hide?.[key];
 export const isHiddenCat = (st, t, cat) => !!st.ui?.hiddenCats?.[t]?.includes(cat);
 
+/**
+ * Перейменування категорії в налаштуваннях: список, сховані, бюджети, правила Моно, швидкі кнопки.
+ * Записи з цією категорією перешифровує той, хто викликає (повертаємо фільтр для них).
+ */
+export function renameCategory(st, t, from, to) {
+  const swap = (x) => (x === from ? to : x);
+  st.categories[t] = st.categories[t].map(swap);
+  st.ui.hiddenCats[t] = st.ui.hiddenCats[t].map(swap);
+  if (t === 'e' && from in st.budgets) {
+    st.budgets[to] = st.budgets[from];
+    delete st.budgets[from];
+  }
+  for (const r of Object.values(st.rules)) if (r.t === t && r.cat === from) r.cat = to;
+  for (const tpl of st.templates) if (tpl.t === t && tpl.cat === from) tpl.cat = to;
+  return (rec) => rec.t === t && rec.cat === from;
+}
+
 export const activeAccounts = (st) => st.accounts.filter((a) => !a.archived);
 /** 🔒 Сейф: гроші вдома / відкладені. Не видно на головному і не входять у «Усі рахунки». */
 export const safeAccounts = (st) => st.accounts.filter((a) => a.safe && !a.archived);

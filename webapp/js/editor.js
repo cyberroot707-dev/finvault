@@ -117,14 +117,18 @@ export function openEditor(rec, preset = {}) {
   }
 
   function receiptFields() {
-    const file = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden-input' });
-    const photoBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => file.click() }, '📷 Фото чека');
-    file.addEventListener('change', async () => {
-      const f = file.files?.[0];
+    // Дві окремі кнопки: камера одразу (capture) і вибір готового фото з галереї
+    const camInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden-input' });
+    const galInput = h('input', { type: 'file', accept: 'image/*', class: 'hidden-input' });
+    const camBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => camInput.click() }, '📷 Камера');
+    const galBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => galInput.click() }, '🖼 Галерея');
+    const onFile = (input) => async () => {
+      const f = input.files?.[0];
+      input.value = '';
       if (!f) return;
       collect();
-      photoBtn.disabled = true;
-      photoBtn.textContent = 'Шифрую фото…';
+      camBtn.disabled = galBtn.disabled = true;
+      camBtn.textContent = 'Шифрую фото…';
       try {
         const id = await uploadPhoto(f);
         added.push(id);
@@ -132,10 +136,13 @@ export function openEditor(rec, preset = {}) {
         draw();
       } catch (e) {
         toast(e.message, 'err');
-        photoBtn.disabled = false;
-        photoBtn.textContent = '📷 Фото чека';
+        camBtn.disabled = galBtn.disabled = false;
+        camBtn.textContent = '📷 Камера';
       }
-    });
+    };
+    camInput.addEventListener('change', onFile(camInput));
+    galInput.addEventListener('change', onFile(galInput));
+    const file = h('span', {}, camInput, galInput);
     const qrBtn = h('button', {
       type: 'button', class: 'btn ghost half',
       onclick: async () => {
@@ -150,7 +157,7 @@ export function openEditor(rec, preset = {}) {
         haptic('success');
         toast('Чек розпізнано');
       },
-    }, '🔳 QR чека');
+    }, '🔳 QR');
     const onPhoto = (pid) => viewPhoto(pid, {
       caption: draft.phn[pid] || '',
       onCaption: (id, text) => {
@@ -170,7 +177,7 @@ export function openEditor(rec, preset = {}) {
     });
     return [
       h('div', { class: 'field-label' }, 'Чек'),
-      h('div', { class: 'row-buttons' }, photoBtn, qrBtn), file,
+      h('div', { class: 'row-buttons' }, camBtn, galBtn, qrBtn), file,
       draft.ph?.length ? h('div', { class: 'thumbs' }, draft.ph.map((id) => thumb(id, onPhoto, draft.phn[id]))) : null,
       draft.ph?.length ? h('p', { class: 'hint small' }, 'Натисни на фото, щоб додати підпис') : null,
       draft.fisc ? h('div', { class: 'fisc-row' }, fiscalLine(draft.fisc),

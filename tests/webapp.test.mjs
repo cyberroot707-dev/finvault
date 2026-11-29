@@ -399,4 +399,28 @@ ok('CSV експорт (з коментарями)');
   ok('коментар до запису і підписи до фото: чистяться, шукаються, вміщаються в ліміт');
 }
 
+{
+  const st = M.mergeSettings(null);
+  const from = st.categories.e[0];
+  const other = st.categories.i[0];
+  st.ui.hiddenCats.e = [from];
+  st.budgets[from] = 5000;
+  st.rules.k1 = { cat: from, t: 'e' };
+  st.rules.k2 = { cat: from, t: 'i' }; // інший тип — не чіпаємо
+  st.templates.push({ id: 't1', title: 'x', t: 'e', cat: from });
+  const match = M.renameCategory(st, 'e', from, '🍕 Нова');
+  assert.equal(st.categories.e[0], '🍕 Нова');
+  assert.ok(!st.categories.e.includes(from));
+  assert.deepEqual(st.ui.hiddenCats.e, ['🍕 Нова']);
+  assert.equal(st.budgets['🍕 Нова'], 5000);
+  assert.ok(!(from in st.budgets));
+  assert.equal(st.rules.k1.cat, '🍕 Нова');
+  assert.equal(st.rules.k2.cat, from);
+  assert.equal(st.templates.find((x) => x.id === 't1').cat, '🍕 Нова');
+  assert.equal(st.categories.i[0], other);
+  assert.ok(match({ t: 'e', cat: from }));
+  assert.ok(!match({ t: 'i', cat: from }));
+  ok('перейменування категорії: список, сховані, бюджети, правила, швидкі кнопки; записи того ж типу');
+}
+
 console.log(`\nУсі ${n} перевірок пройдено`);
