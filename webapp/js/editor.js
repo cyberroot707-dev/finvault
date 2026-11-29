@@ -5,7 +5,7 @@ import * as R from './reports.js';
 import { api } from './api.js';
 import { state, saveRecord, removeRecord, saveSettings, nav, money } from './store.js';
 import { h, toast, openSheet, busy, haptic, confirmDialog, seg, select, chipsPicker } from './ui.js';
-import { uploadPhoto, thumb, viewPhoto, scanReceiptQr, fiscalLine } from './receipts.js';
+import { uploadPhoto, thumb, viewPhoto, scanReceiptQr, fiscalLine, takePhotoInApp, cameraBlocked, blockCamera } from './receipts.js';
 
 export const COMMENT_MAX = 1000;
 
@@ -117,15 +117,33 @@ export function openEditor(rec, preset = {}) {
   }
 
   function receiptFields() {
-    // Дві окремі кнопки: камера одразу (capture) і вибір готового фото з галереї
+    // «Камера» — вбудований видошукач (Telegram на Android ігнорує capture і завжди показує галерею).
+    // Якщо камеру в застосунку не дали — запасний шлях через вибір файлу. «Галерея» — готове фото.
     const camInput = h('input', { type: 'file', accept: 'image/*', capture: 'environment', class: 'hidden-input' });
     const galInput = h('input', { type: 'file', accept: 'image/*', class: 'hidden-input' });
-    const camBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => camInput.click() }, '📷 Камера');
+    const camBtn = h('button', {
+      type: 'button', class: 'btn ghost half',
+      onclick: async () => {
+        if (!cameraBlocked()) {
+          try {
+            const blob = await takePhotoInApp();
+            if (blob) await addPhoto(blob);
+            return;
+          } catch {
+            blockCamera();
+            toast('Камера в застосунку недоступна. У галереї Telegram перша плитка — камера', 'err');
+          }
+        }
+        camInput.click();
+      },
+    }, '📷 Камера');
     const galBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => galInput.click() }, '🖼 Галерея');
     const onFile = (input) => async () => {
       const f = input.files?.[0];
       input.value = '';
-      if (!f) return;
+      if (f) await addPhoto(f);
+    };
+    async function addPhoto(f) {
       collect();
       camBtn.disabled = galBtn.disabled = true;
       camBtn.textContent = 'Шифрую фото…';
@@ -139,7 +157,7 @@ export function openEditor(rec, preset = {}) {
         camBtn.disabled = galBtn.disabled = false;
         camBtn.textContent = '📷 Камера';
       }
-    };
+    }
     camInput.addEventListener('change', onFile(camInput));
     galInput.addEventListener('change', onFile(galInput));
     const file = h('span', {}, camInput, galInput);

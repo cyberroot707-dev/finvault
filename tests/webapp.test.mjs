@@ -423,4 +423,16 @@ ok('CSV експорт (з коментарями)');
   ok('перейменування категорії: список, сховані, бюджети, правила, швидкі кнопки; записи того ж типу');
 }
 
+// ---------- Версії: застосунок, сервер і VERSION мають збігатися ----------
+{
+  const { readFileSync } = await import('node:fs');
+  const file = readFileSync(new URL('../VERSION', import.meta.url), 'utf8').trim();
+  const { VERSION: appV } = await import('../webapp/js/version.js');
+  const { VERSION: workerV } = await import('../worker/src/version.js');
+  assert.match(file, /^\d+\.\d+\.\d+$/, `VERSION має бути у форматі 4.1.0, а там «${file}»`);
+  assert.equal(appV, file, `webapp/js/version.js (${appV}) ≠ VERSION (${file}) — онови номер у застосунку`);
+  assert.equal(workerV, file, `worker/src/version.js (${workerV}) ≠ VERSION (${file}) — онови номер на сервері`);
+  ok(`версія ${file} однакова у VERSION, застосунку і Worker`);
+}
+
 console.log(`\nУсі ${n} перевірок пройдено`);

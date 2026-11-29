@@ -28,7 +28,7 @@ const health = await req('/api/health');
 const h = health.status === 200 ? await health.json() : null;
 if (!h) bad(`Worker не відповідає (${health.status || health.error})`, 'перевір адресу і чи виконано `npx wrangler deploy`');
 else if (!h.configured) bad('Worker працює, але не налаштований', 'заповни BOT_ID і ALLOWED_USER_IDS у wrangler.toml (або секретами) і задеплой ще раз');
-else ok(`Worker працює (версія ${h.version}), BOT_ID і ALLOWED_USER_IDS задані`);
+else ok(`Worker працює (v${h.release || '?'}, API ${h.version}), BOT_ID і ALLOWED_USER_IDS задані`);
 
 // 2. База D1 підключена і без підпису Telegram нікого не пускає
 const vault = await req('/api/vault');
@@ -69,6 +69,26 @@ try {
   else ok('Застосунок на GitHub Pages відкривається і дивиться на цей Worker');
 } catch (e) {
   bad(`Не вдалося відкрити застосунок: ${e.message}`, 'перевір адресу GitHub Pages');
+}
+
+// 6. Версії застосунку і Worker збігаються (щоб не оновити лише щось одне)
+try {
+  const res = await fetch(new URL(`js/version.js?t=${Date.now()}`, app), { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+  const appV = res.ok ? ((await res.text()).match(/VERSION\s*=\s*'([^']+)'/) || [])[1] : null;
+  const workerV = h?.release || null;
+  const cmp = (a, b) => {
+    const pa = a.split('.').map(Number); const pb = b.split('.').map(Number);
+    for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0);
+    return 0;
+  };
+  if (!appV && !workerV) warn('Ні застосунок, ні Worker не знають свого номера версії — онови обидва');
+  else if (!appV) warn(`Worker v${workerV}, а застосунок старий (без version.js) — запуш webapp/ на GitHub (або зачекай 5–10 хв, поки оновиться кеш Pages)`);
+  else if (!workerV) warn(`Застосунок v${appV}, а Worker старий (без release) — виконай \`npx wrangler deploy\` у папці worker/`);
+  else if (appV === workerV) ok(`Версії збігаються: застосунок і Worker — v${appV}`);
+  else if (cmp(appV, workerV) > 0) warn(`Застосунок v${appV} новіший за Worker v${workerV} — виконай \`npx wrangler deploy\` у папці worker/`);
+  else warn(`Worker v${workerV} новіший за застосунок v${appV} — запуш webapp/ на GitHub (або зачекай 5–10 хв, поки оновиться кеш Pages)`);
+} catch (e) {
+  warn(`Не вдалося перевірити версію застосунку: ${e.message}`);
 }
 
 console.log(failed ? `\nЗнайдено проблем: ${failed}` : '\nУсе налаштовано. Відкривай бота → «Фінанси».');

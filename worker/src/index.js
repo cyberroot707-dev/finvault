@@ -3,6 +3,7 @@
 import * as db from './db.js';
 import { AuthError, TELEGRAM_PUBLIC_KEYS, validateInitData } from './auth.js';
 import { parsePublicKey, seal } from './seal.js';
+import { VERSION } from './version.js';
 import { HttpError, b64decode, b64url, dec, empty, enc, json, safeEqual, sha256hex, text } from './util.js';
 
 const CT_RE = /^v1\.[A-Za-z0-9+/]+={0,2}$/;
@@ -524,7 +525,7 @@ async function restoreFinish(request, env, ctx) {
 // ---------- Маршрути ----------
 
 const ROUTES = [
-  ['GET', /^\/api\/health$/, async (req, env, ctx) => json({ ok: true, version: 4, configured: configured(ctx.cfg) })],
+  ['GET', /^\/api\/health$/, async (req, env, ctx) => json({ ok: true, version: 4, release: VERSION, configured: configured(ctx.cfg) })],
   ['GET', /^\/api\/vault$/, getVault],
   ['POST', /^\/api\/vault$/, createVault],
   ['PUT', /^\/api\/vault$/, updateVault],

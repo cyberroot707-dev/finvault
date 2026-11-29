@@ -94,6 +94,68 @@ export async function compressImage(file) {
   throw new Error('Фото завелике навіть після стискання');
 }
 
+// ---------- Вбудована камера ----------
+// Telegram на Android ігнорує <input capture> і відкриває свою галерею, тому знімаємо самі через getUserMedia.
+// Якщо доступу до камери не дали — до кінця сесії йдемо запасним шляхом (вибір файлу).
+
+let camBlocked = false;
+export const cameraBlocked = () => camBlocked || !navigator.mediaDevices?.getUserMedia;
+export const blockCamera = () => { camBlocked = true; };
+
+const withTimeout = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res(null), ms))]);
+
+/** Відкриває видошукач. Повертає JPEG (Blob) або null, якщо скасовано. Кидає помилку, якщо камера недоступна. */
+export async function takePhotoInApp() {
+  const stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } },
+    audio: false,
+  });
+  const track = stream.getVideoTracks()[0];
+  return new Promise((resolve) => {
+    let done = false;
+    const sheet = openSheet('Фото чека', { onClose: () => finish(null) });
+    function finish(v) {
+      if (done) return;
+      done = true;
+      stream.getTracks().forEach((t) => t.stop());
+      if (!sheet.closed) sheet.close();
+      resolve(v);
+    }
+    const video = h('video', { class: 'cam-video', autoplay: true, playsinline: true, muted: true });
+    video.muted = true;
+    video.setAttribute('playsinline', '');
+    video.srcObject = stream;
+    video.play().catch(() => {});
+    const shot = h('button', {
+      type: 'button', class: 'btn primary',
+      onclick: async () => {
+        shot.disabled = true;
+        shot.textContent = 'Знімаю…';
+        // ImageCapture дає повну роздільність камери (Chrome/Android); інакше — кадр із відео
+        let blob = null;
+        if (typeof window.ImageCapture === 'function') {
+          try { blob = await withTimeout(new window.ImageCapture(track).takePhoto(), 5000); } catch { blob = null; }
+        }
+        if (!blob && video.videoWidth) {
+          const c = document.createElement('canvas');
+          c.width = video.videoWidth;
+          c.height = video.videoHeight;
+          c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+          blob = await new Promise((res) => c.toBlob(res, 'image/jpeg', 0.92));
+        }
+        if (!blob) {
+          shot.disabled = false;
+          shot.textContent = '📸 Зняти';
+          toast('Камера ще не готова, спробуй ще раз', 'err');
+          return;
+        }
+        finish(blob);
+      },
+    }, '📸 Зняти');
+    sheet.body.append(video, h('p', { class: 'hint small center' }, 'Тримай чек рівно, щоб він увесь був у кадрі'), shot);
+  });
+}
+
 export async function uploadPhoto(file) {
   const bytes = await compressImage(file);
   const id = C.newId();

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import worker from '../src/index.js';
 import { resetSchemaFlag } from '../src/db.js';
+import { VERSION } from '../src/version.js';
 import { buildCheckString, validateInitData, TELEGRAM_PUBLIC_KEYS, AuthError } from '../src/auth.js';
 import { D1Shim } from '../dev/d1shim.mjs';
 import * as FC from '../../webapp/js/crypto.js';
@@ -334,7 +335,7 @@ describe('безпека налаштувань', () => {
   test('без BOT_ID / ALLOWED_USER_IDS сервер не пускає нікого', async () => {
     const env = makeEnv({ BOT_ID: '', ALLOWED_USER_IDS: '' });
     assert.equal((await call(env, 'GET', '/api/vault')).status, 503);
-    assert.deepEqual((await call(env, 'GET', '/api/health', { auth: false })).data, { ok: true, version: 4, configured: false });
+    assert.deepEqual((await call(env, 'GET', '/api/health', { auth: false })).data, { ok: true, version: 4, release: VERSION, configured: false });
   });
 });
 

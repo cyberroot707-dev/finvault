@@ -9,6 +9,7 @@ import {
   getDeviceLock, createPin, createAuto, createBio, disableDeviceLock, pinCreator, bioInfo, bioName, bioOpenSettings, MODES, setPinSkipped,
 } from './pin.js';
 import { THEMES, currentTheme, saveTheme } from './theme.js';
+import { VERSION } from './version.js';
 import { openMonoConnect, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft } from './mono.js';
 import { openTemplateEditor, openEditor } from './editor.js';
 import { openBackupHelp } from './overview.js';
@@ -589,5 +590,6 @@ export function renderSettings(root) {
     listBtn('📤 Експорт у CSV', openExport)));
 
   root.append(h('p', { class: 'hint small center about' },
-    'AES-256-GCM · PBKDF2-SHA256 (600 000 ітерацій). Ключ існує лише в пам’яті цього пристрою, поки сейф відкритий.'));
+    'AES-256-GCM · PBKDF2-SHA256 (600 000 ітерацій). Ключ існує лише в пам’яті цього пристрою, поки сейф відкритий.',
+    h('br'), `FinVault v${VERSION}`));
 }
