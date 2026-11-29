@@ -1,3 +1,3 @@
 // Номер релізу. Має збігатися з файлом VERSION і webapp/js/version.js (тест це перевіряє).
 // Міняй усі три разом при кожному оновленні.
-export const VERSION = '4.3.0';
+export const VERSION = '4.3.1';
