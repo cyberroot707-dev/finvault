@@ -58,9 +58,12 @@ export function haptic(type) {
 }
 
 export function confirmDialog(text) {
+  // вікно Telegram приймає до 256 символів — довше обрізаємо, інакше воно кидає помилку й не з'являється
+  const msg = String(text).length > 250 ? String(text).slice(0, 249) + '…' : String(text);
   return new Promise((resolve) => {
-    if (ver('6.2')) tg.showConfirm(text, (ok) => resolve(!!ok));
-    else resolve(window.confirm(text));
+    if (ver('6.2')) {
+      try { tg.showConfirm(msg, (ok) => resolve(!!ok)); } catch { resolve(window.confirm(msg)); }
+    } else resolve(window.confirm(msg));
   });
 }
 

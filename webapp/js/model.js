@@ -128,7 +128,12 @@ export function mergeSettings(raw) {
     for (const [cat, v] of Object.entries(r.budgets)) if (Number.isInteger(v) && v > 0) st.budgets[cat] = v;
   }
   if (isObj(r.rules)) {
-    for (const [k, v] of Object.entries(r.rules)) if (isObj(v) && typeof v.cat === 'string') st.rules[k] = { cat: v.cat, t: v.t === 'i' ? 'i' : 'e' };
+    for (const [k, v] of Object.entries(r.rules)) {
+      if (!isObj(v)) continue;
+      // правило-переказ: «Приват я» → завжди переказ на мій рахунок to
+      if (v.t === 'x' && typeof v.to === 'string') st.rules[k] = { t: 'x', to: v.to };
+      else if (typeof v.cat === 'string') st.rules[k] = { cat: v.cat, t: v.t === 'i' ? 'i' : 'e' };
+    }
   }
   if (isObj(r.mono) && typeof r.mono.token === 'string') st.mono = r.mono;
   if (isObj(r.ui)) {
@@ -411,14 +416,20 @@ export const otherCategory = (st, t) => st.categories[t].find((c) => c.includes(
 /** Опис операції Моно з нотатки (без коментаря й суми в іншій валюті). */
 export const monoDesc = (rec) => (rec.n || '').split(' — ')[0].split(' (')[0];
 
+// Платіж на ФОП / ТОВ — це оплата покупки (часто інтернет-магазин), а не переказ людині
+const FOP_RE = /фоп|\bfop\b|^тов |тов «|тов "|\bllc\b|\bltd\b/;
+
 /** Категорія для операції банку: за MCC, назвою магазину чи сервісу; інакше «Інше». */
 export function guessCategory(st, t, mcc, text) {
   const low = String(text || '').toLowerCase();
   if (t === 'e') {
     if (DONATE_RE.test(low)) { const c = findByWords(st, t, ['Донати']); if (c) return c; }
-    const byMcc = findByWords(st, t, MCC_MAP.get(mcc));
-    if (byMcc) return byMcc;
+    // код магазину точніший за все інше; код переказу (4829…) — навпаки, найменш точний, тому в самому кінці
+    const transferCode = TRANSFER_MCC.has(mcc);
+    if (!transferCode) { const byMcc = findByWords(st, t, MCC_MAP.get(mcc)); if (byMcc) return byMcc; }
+    if (FOP_RE.test(low)) { const c = findByWords(st, t, ['Покупки']); if (c) return c; }
     for (const [words, re] of KEYWORDS_E) if (re.test(low)) { const c = findByWords(st, t, words); if (c) return c; }
+    if (transferCode) { const byMcc = findByWords(st, t, MCC_MAP.get(mcc)); if (byMcc) return byMcc; }
   } else {
     for (const [words, re] of KEYWORDS_I) if (re.test(low)) { const c = findByWords(st, t, words); if (c) return c; }
     // надходження з кодом магазину — це повернення покупки; з кодом переказу — від людини
@@ -428,16 +439,97 @@ export function guessCategory(st, t, mcc, text) {
   return otherCategory(st, t);
 }
 
-/** Операції з Моно, що лежать в «Інше», але тепер підходять під іншу категорію: [запис, нова категорія]. */
-export function recategorizeOther(st, records) {
+// ---------- Перекази на свої картки в інших банках («Приват я») ----------
+
+const BANKS = [/приват|privat/, /а-?банк|a-?bank/, /ощад|oschad/, /пумб|pumb/, /райф|raif/, /сенс|sense/, /ізібанк|izibank/,
+  /укрсиб|ukrsib/, /альянс|alliance/, /глобус|globus/, /восток|vostok/, /юнекс|unex/, /кредобанк|kredo/, /мтб|mtb/];
+const MINE_RE = /(^|\s)я$|^я\s|на свою картку|на власну картку|між своїми|на свій рахунок|own card/;
+
+/** Опис схожий на «Приват я» → ID твого рахунку в тому банку (тієї ж валюти), інакше null. */
+export function ownCardAccount(st, desc, monoAcc, currency) {
+  const low = String(desc || '').toLowerCase().trim();
+  if (!MINE_RE.test(low)) return null;
+  for (const re of BANKS) {
+    if (!re.test(low)) continue;
+    const a = st.accounts.find((x) => !x.archived && x.id !== monoAcc && x.currency === currency && re.test(x.name.toLowerCase()));
+    if (a) return a.id;
+  }
+  return null;
+}
+
+/** Переказ між карткою Моно і іншим рахунком: витрата з Моно → «Моно → інший», надходження → «інший → Моно». */
+function transferVia(st, monoAcc, other, out, currency) {
+  const a = accountById(st, other);
+  if (!a || a.id === monoAcc || a.archived || a.currency !== currency) return null;
+  return out ? { t: 'x', acc: monoAcc, to: a.id } : { t: 'x', acc: a.id, to: monoAcc };
+}
+
+/** Як розкласти вже збережену операцію Моно зараз: { cat } або переказ { t: 'x', acc, to }. */
+function classifyStored(st, r) {
+  const desc = monoDesc(r);
+  const out = r.t === 'e';
+  const rule = st.rules[ruleKey(desc)];
+  if (rule?.t === 'x') { const x = transferVia(st, r.acc, rule.to, out, r.c); if (x) return x; }
+  else if (rule && rule.t === r.t) return { cat: rule.cat };
+  const own = ownCardAccount(st, desc, r.acc, r.c);
+  if (own) return transferVia(st, r.acc, own, out, r.c);
+  return { cat: guessCategory(st, r.t, r.mcc, desc) };
+}
+
+/**
+ * Операції з Моно, які лежать в «Інше» або в автоматичних «Перекази…», але тепер розпізнаються краще:
+ * [запис, зміна] — зміна або { cat }, або переказ на свою картку { t: 'x', acc, to, cat: undefined }.
+ */
+export function reclassifyMono(st, records) {
+  const weak = new Set([otherCategory(st, 'e'), otherCategory(st, 'i'), findByWords(st, 'e', ['Перекази']), findByWords(st, 'i', ['Перекази'])]);
   const out = [];
   for (const r of records) {
-    if (r.src !== 'mono' || (r.t !== 'e' && r.t !== 'i') || r.cat !== otherCategory(st, r.t)) continue;
-    const rule = st.rules[ruleKey(monoDesc(r))];
-    const cat = rule && rule.t === r.t ? rule.cat : guessCategory(st, r.t, r.mcc, monoDesc(r));
-    if (cat && cat !== r.cat && st.categories[r.t].includes(cat)) out.push([r, cat]);
+    if (r.src !== 'mono' || (r.t !== 'e' && r.t !== 'i') || r.w || r.rv || !weak.has(r.cat)) continue;
+    const next = classifyStored(st, r);
+    if (!next) continue;
+    if (next.t === 'x') out.push([r, { ...next, cat: undefined, p: undefined, tg: undefined }]);
+    else if (next.cat && next.cat !== r.cat && st.categories[r.t].includes(next.cat)) out.push([r, { cat: next.cat }]);
   }
   return out;
+}
+
+// ---------- Скасовані оплати (напр. Oracle: −1 $ і повернення +1 $) ----------
+
+const REFUND_RE = /скасуван|повернення|refund|reversal|відміна|cancel/;
+
+/** Сума в валюті операції (для оплат у $ із гривневої картки курс при поверненні інший, а долари ті самі). */
+function origKey(r) {
+  if (Number.isInteger(r.oa) && r.oc) return `${r.oa}|${r.oc}`;
+  const m = /\((\d+(?:\.\d{1,2})?) ([A-Z]{3})\)\s*$/.exec(r.n || '');
+  return m ? `${Math.round(parseFloat(m[1]) * 100)}|${m[2]}` : null;
+}
+const normDesc = (r) => monoDesc(r).toLowerCase().replace(/[^a-zа-яіїєґ0-9]+/g, ' ').trim();
+
+/**
+ * Пари «оплата → повернення» на тій самій картці до maxDays днів: та сама сума (у валюті картки або операції)
+ * і той самий опис (не переказ людині) — або повернення прямо назване «скасування/refund».
+ */
+export function findReversalPairs(records, maxDays = 31) {
+  const mono = records.filter((r) => r.src === 'mono' && (r.t === 'e' || r.t === 'i') && !r.w && !r.rv && r.acc && Number.isFinite(r.ca));
+  const outs = mono.filter((r) => r.t === 'e');
+  const used = new Set();
+  const pairs = [];
+  for (const i of mono.filter((r) => r.t === 'i').sort((a, b) => a.ca - b.ca)) {
+    const di = normDesc(i);
+    const refund = REFUND_RE.test(di);
+    const ki = origKey(i);
+    let best = null;
+    for (const o of outs) {
+      if (used.has(o) || o.acc !== i.acc || o.ca > i.ca || i.ca - o.ca > maxDays * 86_400_000) continue;
+      if (!((o.a === i.a && o.c === i.c) || (ki && ki === origKey(o)))) continue;
+      const sameDesc = di && di === normDesc(o) && !TRANSFER_MCC.has(o.mcc);
+      const refundMatch = refund && (!o.mcc || !i.mcc || o.mcc === i.mcc);
+      if (!sameDesc && !refundMatch) continue;
+      if (!best || o.ca > best.ca) best = o; // найближча раніша оплата
+    }
+    if (best) { used.add(best); pairs.push({ out: best, inn: i }); }
+  }
+  return pairs;
 }
 
 export function ruleKey(description) {
@@ -460,6 +552,8 @@ export function monoItemToRecord(item, accInfo, st, opts = {}) {
     ...(Number.isInteger(item.mcc) ? { mcc: item.mcc } : {}),
     ...(Number.isInteger(item.balance) ? { bal: item.balance } : {}),
     ...(item.hold ? { hold: true } : {}),
+    // сума у валюті операції (напр. 1 $ з гривневої картки) — щоб упізнати повернення за іншим курсом
+    ...(opCur && opCur !== accInfo.currency && Number.isInteger(item.operationAmount) ? { oa: Math.abs(item.operationAmount), oc: opCur } : {}),
   };
   const out = item.amount < 0;
   const cash = st.accounts.find((a) => a.id === 'cash' && !a.archived && a.currency === accInfo.currency);
@@ -468,7 +562,15 @@ export function monoItemToRecord(item, accInfo, st, opts = {}) {
   if (atm && opts.atmAsExpense) return { ...base, t: 'e', cat: ATM_CAT };
   if (atm && cash) return { ...base, t: 'x', to: cash.id };
   const rule = st.rules[ruleKey(desc)];
-  if (rule) return { ...base, t: rule.t, cat: rule.cat };
+  if (rule?.t === 'x') {
+    const x = transferVia(st, accInfo.acc, rule.to, out, accInfo.currency);
+    if (x) return { ...base, ...x };
+  } else if (rule) {
+    return { ...base, t: rule.t, cat: rule.cat };
+  }
+  // «Приват я» — переказ на свою картку в іншому банку, а не витрата
+  const own = ownCardAccount(st, desc, accInfo.acc, accInfo.currency);
+  if (own) return { ...base, ...transferVia(st, accInfo.acc, own, out, accInfo.currency) };
   const t = out ? 'e' : 'i';
   return { ...base, t, cat: guessCategory(st, t, item.mcc, desc) };
 }

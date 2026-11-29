@@ -284,7 +284,7 @@ ok('CSV експорт (з коментарями)');
   const r1 = M.monoItemToRecord(base, accInfo, ms);
   assert.deepEqual([r1.t, r1.cat, r1.a, r1.src, r1.ext, r1.acc, r1.bal], ['e', '🍔 Їжа', 45050, 'mono', 'X1', 'm1', 999]);
   assert.equal(M.monoItemToRecord({ ...base, mcc: 5814 }, accInfo, ms).cat, '☕ Кафе');
-  assert.equal(M.monoItemToRecord({ ...base, mcc: 1234, description: 'Невідомий ФОП' }, accInfo, ms).cat, '📦 Інше');
+  assert.equal(M.monoItemToRecord({ ...base, mcc: 1234, description: 'Невідомий отримувач' }, accInfo, ms).cat, '📦 Інше');
   assert.equal(M.monoItemToRecord({ ...base, mcc: 1234 }, accInfo, ms).cat, '🍔 Їжа'); // «Сільпо» — за назвою
   assert.equal(M.monoItemToRecord({ ...base, description: 'Кава тут 24' }, accInfo, ms).cat, '☕ Кафе');
   const atm = M.monoItemToRecord({ ...base, mcc: 6011, description: 'Банкомат' }, accInfo, ms);
@@ -474,8 +474,61 @@ ok('CSV експорт (з коментарями)');
     { id: 'd', t: 'i', src: 'mono', cat: '📦 Інше', mcc: 4829, n: 'Від: Мама' },
     { id: 'e', t: 'e', src: 'mono', cat: '🍔 Їжа', mcc: 4121, n: 'Uber' },
   ];
-  assert.deepEqual(M.recategorizeOther(st, recs).map(([r, c]) => [r.id, c]), [['a', '🚕 Таксі'], ['d', '🤝 Перекази від людей']]);
+  assert.deepEqual(M.reclassifyMono(st, recs).map(([r, p]) => [r.id, p.cat]), [['a', '🚕 Таксі'], ['d', '🤝 Перекази від людей']]);
   ok('Монобанк: таксі, пальне, перекази, донати, пошта, покупки, повернення, відсотки; міграція і «Перерозкласти»');
+}
+
+// ---------- Монобанк: свої картки («Приват я»), ФОП, скасовані оплати ----------
+{
+  const st = M.mergeSettings(null); // рахунки за замовчуванням: cash, privat (💳 Приват), abank
+  st.accounts.push({ id: 'm1', name: '🖤 Моно ••1234', currency: 'UAH', start: 0, mono: 'acc1' });
+  const acc = { acc: 'm1', currency: 'UAH' };
+  const mk = (id, amount, mcc, description, extra = {}) =>
+    M.monoItemToRecord({ id, time: 1764324000 + (extra.dt || 0), amount, currencyCode: extra.cur || 980, mcc, description,
+      ...(extra.op ? { operationAmount: extra.op } : {}) }, acc, st);
+  // «Приват я»: витрата з Моно → переказ Моно → Приват; надходження → Приват → Моно
+  const out = mk('p1', -200000, 4829, 'Приват я');
+  assert.deepEqual([out.t, out.acc, out.to, out.cat], ['x', 'm1', 'privat', undefined]);
+  const inn = mk('p2', 150000, 4829, 'Приват я');
+  assert.deepEqual([inn.t, inn.acc, inn.to], ['x', 'privat', 'm1']);
+  assert.equal(mk('p3', -5000, 4829, 'А-Банк я').to, 'abank');
+  // без «я» — це переказ людині, а не собі
+  assert.equal(mk('p4', -5000, 4829, 'Приватний Олег').cat, '💸 Перекази людям');
+  // ФОП із кодом переказу — це покупка
+  assert.equal(mk('f1', -45000, 4829, 'ФОП Іваненко Олена').cat, '🛍 Покупки');
+  assert.equal(mk('f2', -45000, 5814, 'ФОП Кава на розі').cat, '☕ Кафе', 'код магазину точніший за «ФОП»');
+  // правило-переказ: «Мама картка» → завжди переказ на А-Банк
+  st.rules[M.ruleKey('Мій ощад')] = { t: 'x', to: 'abank' };
+  assert.deepEqual([mk('r1', -1000, 4829, 'Мій ощад').t, mk('r1', -1000, 4829, 'Мій ощад').to], ['x', 'abank']);
+  const kept = M.mergeSettings({ v: 2, catv: 2, rules: { 'мій ощад': { t: 'x', to: 'abank' }, 'сміття': { t: 'x' } } });
+  assert.deepEqual(kept.rules['мій ощад'], { t: 'x', to: 'abank' });
+  assert.ok(!kept.rules['сміття']);
+  // «Перерозкласти»: «Приват я», що лежить у «Перекази людям», стає переказом
+  const old = [{ id: 'o1', t: 'e', src: 'mono', cat: '💸 Перекази людям', mcc: 4829, n: 'Приват я', acc: 'm1', c: 'UAH', a: 100 }];
+  const [[, patch]] = M.reclassifyMono(st, old);
+  assert.deepEqual([patch.t, patch.acc, patch.to, patch.cat], ['x', 'm1', 'privat', undefined]);
+
+  // скасована оплата: Oracle −1 $ (41,50 ₴), повернення +1 $ (41,30 ₴) — за доларами
+  const o1 = { ...mk('or1', -4150, 7372, 'Oracle', { cur: 840, op: -100 }), id: 'R1' };
+  const o2 = { ...mk('or2', 4130, 7372, 'Oracle', { cur: 840, op: 100, dt: 3600 }), id: 'R2' };
+  assert.deepEqual([o1.oa, o1.oc], [100, 'USD']);
+  // старий запис без oa/oc — сума в доларах з нотатки «(1.00 USD)»
+  const o3 = { id: 'R3', t: 'e', src: 'mono', acc: 'm1', a: 4200, c: 'UAH', ca: 1764324000000 + 7200_000, n: 'Oracle (1.00 USD)', mcc: 7372, cat: 'x' };
+  const o4 = { id: 'R4', t: 'i', src: 'mono', acc: 'm1', a: 4190, c: 'UAH', ca: 1764324000000 + 9000_000, n: 'Oracle (1.00 USD)', mcc: 7372, cat: 'y' };
+  // повернення названо прямо, опис інший
+  const s1 = { id: 'S1', t: 'e', src: 'mono', acc: 'm1', a: 99900, c: 'UAH', ca: 1764324000000, n: 'Rozetka', mcc: 5399, cat: 'z' };
+  const s2 = { id: 'S2', t: 'i', src: 'mono', acc: 'm1', a: 99900, c: 'UAH', ca: 1764324000000 + 86_400_000, n: 'Скасування покупки', mcc: 5399, cat: 'z' };
+  // переказ людині і та сама сума назад від неї — НЕ скасування (це повернений борг / інша операція)
+  const p1 = { id: 'P1', t: 'e', src: 'mono', acc: 'm1', a: 50000, c: 'UAH', ca: 1764324000000, n: 'Олег', mcc: 4829, cat: 'z' };
+  const p2 = { id: 'P2', t: 'i', src: 'mono', acc: 'm1', a: 50000, c: 'UAH', ca: 1764324000000 + 3600_000, n: 'Олег', mcc: 4829, cat: 'z' };
+  // те саме, але на іншій картці — не пара
+  const q1 = { ...s1, id: 'Q1', acc: 'other' };
+  const pairs = M.findReversalPairs([o1, o2, o3, o4, s1, s2, p1, p2, q1]).map(({ out: a, inn: b }) => `${a.id}>${b.id}`).sort();
+  assert.deepEqual(pairs, ['R1>R2', 'R3>R4', 'S1>S2']);
+  // позначені пари не рахуються у звітах
+  assert.ok(R.countable({ t: 'e', a: 1 }) && !R.countable({ t: 'e', a: 1, rv: 'R2' }));
+  assert.deepEqual(M.findReversalPairs([{ ...o1, rv: 'R2' }, { ...o2, rv: 'R1' }]), []);
+  ok('Монобанк: «Приват я» → переказ на свою картку, ФОП → покупки, правило-переказ, скасовані оплати (Oracle $) не рахуються');
 }
 
 // ---------- Версії: застосунок, сервер і VERSION мають збігатися ----------

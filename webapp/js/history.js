@@ -20,7 +20,7 @@ function txRow(r) {
   if (r.t === 'e' || r.t === 'i') {
     title = r.cat;
     amount = money(r.t === 'i' ? r.a : -r.a, r.c, true);
-    cls = r.t === 'i' ? 'income' : '';
+    cls = r.rv ? 'neutral' : r.t === 'i' ? 'income' : '';
   } else if (r.t === 'x') {
     title = `↔ ${M.accountName(st, r.acc)} → ${M.accountName(st, r.to)}`;
     amount = money(r.a, r.c) + (r.a2 ? ` → ${money(r.a2, r.c2)}` : '');
@@ -33,6 +33,7 @@ function txRow(r) {
   const badges = [
     r.src === 'mono' ? '🏦' : '', r.ph?.length ? '📎' : '', r.fisc ? '🧾' : '', !r.cm && r.phn ? '💬' : '',
     r.w === 'wait' ? '💼⏳' : r.w === 'done' ? '💼✅' : r.w === 'in' ? '💼' : '',
+    r.rv ? '↩️ скасовано' : '',
   ].filter(Boolean).join(' ');
   const multiAcc = M.activeAccounts(st).length > 1;
   const sub = [

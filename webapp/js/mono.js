@@ -93,7 +93,23 @@ export async function importItems(list, opts = {}) {
   }
   const jobs = [...[...toSave].map((r) => () => saveRecord(r)), ...updates.map((u) => () => saveRecord(u.rec, u.id))];
   for (let i = 0; i < jobs.length; i += 5) await Promise.all(jobs.slice(i, i + 5).map((f) => f()));
+  // оплата і її повернення (Oracle −1 $ / +1 $) — не рахуємо ні витратою, ні доходом
+  await markReversals(new Set(fresh.map((r) => r.ext))).catch(() => {});
   return toSave.size;
+}
+
+/**
+ * Позначає пари «оплата → повернення» як скасовані (rv = ID пари). onlyExt — лише пари, де є хоч одна
+ * з цих операцій Моно (нові); без нього — серед усіх записів. Повертає кількість пар.
+ */
+export async function markReversals(onlyExt = null) {
+  const pairs = M.findReversalPairs(state.records)
+    .filter(({ out, inn }) => !onlyExt || onlyExt.has(out.ext) || onlyExt.has(inn.ext));
+  for (const { out, inn } of pairs) {
+    await saveRecord({ ...out, rv: inn.id }, out.id);
+    await saveRecord({ ...inn, rv: out.id }, inn.id);
+  }
+  return pairs.length;
 }
 
 /** Забирає запечатані вебхуком операції і розшифровує їх на телефоні. */
@@ -157,6 +173,18 @@ async function statementWindow(acc, from, to, onTick, keepAlive) {
   return all;
 }
 
+/**
+ * Холд (блокування суми), який банк потім скасував, просто зникає з виписки, а вебхук уже приніс його нам.
+ * Такі записи (старші за годину, у вікні виписки, але без своєї операції в ній) позначаємо скасованими.
+ */
+async function markCancelledHolds(acc, items, from) {
+  const seen = new Set(items.map((it) => String(it.id)));
+  const gone = state.records.filter((r) => r.src === 'mono' && r.hold && !r.rv && r.acc === acc
+    && r.ca >= from * 1000 && r.ca < Date.now() - 3_600_000 && !seen.has(r.ext));
+  for (const r of gone) await saveRecord({ ...r, rv: 'hold' }, r.id);
+  return gone.length;
+}
+
 let syncing = false;
 
 /** Ручна синхронізація: виписка за останні N днів по кожній картці (1 запит на хвилину). */
@@ -168,6 +196,7 @@ export async function syncNow({ days = 31 } = {}) {
   const ids = Object.keys(m.accounts);
   const bar = banner('🏦 Синхронізація з Моно…');
   let added = 0;
+  let cancelled = 0;
   try {
     for (let k = 0; k < ids.length; k++) {
       const label = `🏦 Картка ${k + 1} з ${ids.length}`;
@@ -178,10 +207,12 @@ export async function syncNow({ days = 31 } = {}) {
       if (!items) return;
       bar.set(`${label}: завантажую…`);
       added += await importItems(items.map((it) => ({ account: ids[k], statementItem: it })));
+      cancelled += await markCancelledHolds(m.accounts[ids[k]].acc, items, from);
       m.accounts[ids[k]].last = to;
     }
     await saveSettings();
-    toast(added ? `🏦 Додано з Моно: ${added}` : '🏦 Нових операцій немає');
+    const parts = [added ? `додано ${added}` : '', cancelled ? `скасованих оплат: ${cancelled}` : ''].filter(Boolean);
+    toast(parts.length ? `🏦 Моно: ${parts.join(', ')}` : '🏦 Нових операцій немає');
     nav.rerender();
   } catch (e) {
     toast(e.message, 'err');

@@ -10,7 +10,7 @@ import {
 } from './pin.js';
 import { THEMES, currentTheme, saveTheme } from './theme.js';
 import { VERSION } from './version.js';
-import { openMonoConnect, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft } from './mono.js';
+import { openMonoConnect, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft, markReversals } from './mono.js';
 import { openTemplateEditor, openEditor } from './editor.js';
 import { openBackupHelp } from './overview.js';
 
@@ -426,23 +426,34 @@ function openSafeCreate() {
   amount.focus();
 }
 
-/** Операції з Моно, що лежать в «Інше», розкладаємо за новими правилами (MCC, назви магазинів). */
+/**
+ * Наводимо лад в операціях Моно за новими правилами: «Інше» і «Перекази…» → точніші категорії,
+ * «Приват я» → переказ на свою картку, оплата + її повернення → «скасовано» (не рахується).
+ */
 async function recategorizeMono(btn) {
   const st = state.settings;
-  const list = M.recategorizeOther(st, state.records);
-  if (!list.length) { toast('В «Інше» не лишилось операцій, які можна розпізнати'); return; }
+  const list = M.reclassifyMono(st, state.records);
+  const reversals = M.findReversalPairs(state.records).length;
+  if (!list.length && !reversals) { toast('Усе вже розкладено — змінювати нічого'); return; }
   const by = new Map();
-  for (const [, cat] of list) by.set(cat, (by.get(cat) || 0) + 1);
-  const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, n]) => `${c}: ${n}`).join(', ');
-  if (!(await confirmDialog(`Перенести ${list.length} операцій з «Інше»? ${top}${by.size > 6 ? '…' : ''}`))) return;
+  let own = 0;
+  for (const [, patch] of list) {
+    if (patch.t === 'x') own++; else by.set(patch.cat, (by.get(patch.cat) || 0) + 1);
+  }
+  const lines = [...by].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, n]) => `${c}: ${n}`);
+  if (by.size > 6) lines.push('…');
+  if (own) lines.push(`↔ на свої картки (переказ, не витрата): ${own}`);
+  if (reversals) lines.push(`↩️ скасовані оплати (не рахувати): ${reversals}`);
+  if (!(await confirmDialog(`Змінити ${list.length + reversals * 2} операцій?\n${lines.join('\n')}`))) return;
   await busy(btn, 'Перерозкладаю…', async () => {
     for (let i = 0; i < list.length; i++) {
-      const [rec, cat] = list[i];
+      const [rec, patch] = list[i];
       btn.textContent = `Перерозкладаю ${i + 1} з ${list.length}…`;
-      await saveRecord({ ...rec, cat }, rec.id);
+      await saveRecord({ ...rec, ...patch }, rec.id);
     }
+    if (reversals) { btn.textContent = 'Скасовані оплати…'; await markReversals(); }
     nav.rerender();
-    toast(`Перенесено: ${list.length}`);
+    toast(`Готово: змінено ${list.length + reversals * 2}`);
   });
 }
 
@@ -562,7 +573,7 @@ export function renderSettings(root) {
 
   const m = st.mono;
   const hasMono = state.records.some((r) => r.src === 'mono');
-  const recatBtn = hasMono ? listBtn('🗂 Перерозкласти «Інше» за категоріями', (e) => recategorizeMono(e.currentTarget)) : null;
+  const recatBtn = hasMono ? listBtn('🗂 Перерозкласти операції Моно', (e) => recategorizeMono(e.currentTarget)) : null;
   root.append(...section('🏦 Монобанк', ...(m ? [
     row('Картки', h('b', {}, Object.values(m.accounts).map((a) => M.accountName(st, a.acc)).join(', '))),
     row('Зв’язок', h('span', { class: 'hint' }, m.via === 'proxy' ? 'через сервер (Cloudflare)' : 'напряму з телефона')),

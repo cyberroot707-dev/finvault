@@ -109,7 +109,8 @@ export function periodLabel(kind, range) {
 export const inRange = (r, range) => r.d >= range.from && r.d <= range.to;
 
 /** Рахується в «доходах/витратах»? Перекази, борги й робочі компенсації — ні. */
-export const countable = (r) => (r.t === 'e' || r.t === 'i') && !r.w;
+// не рахуємо: компенсації від роботи (w) і скасовані оплати (rv — оплата і її повернення)
+export const countable = (r) => (r.t === 'e' || r.t === 'i') && !r.w && !r.rv;
 
 export function currenciesIn(records, range) {
   const set = new Set();

@@ -86,6 +86,11 @@ export function openEditor(rec, preset = {}) {
     });
     const to = select(accOptions(draft.to), draft.to, (v) => { collect(); draft.to = v; draw(); });
     const out = [field('Звідки', from), field('Куди', to)];
+    // операцію Моно (напр. «Приват я») можна запам'ятати як переказ на свою картку
+    if (rec?.src === 'mono' && monoDesc(rec) && (draft.acc === rec.acc || draft.to === rec.acc)) {
+      els.rule = h('input', { type: 'checkbox', checked: rememberRule });
+      out.push(h('label', { class: 'check-row small' }, els.rule, h('span', {}, `Запам’ятати «${monoDesc(rec)}» як переказ на свою картку`)));
+    }
     const c2 = accCur(draft.to);
     if (c2 && c2 !== draft.c) {
       els.a2 = h('input', { inputmode: 'decimal', placeholder: `Скільки отримано, ${c2}`, value: a2Str });
@@ -283,6 +288,20 @@ export function openEditor(rec, preset = {}) {
     parts.push(...field('Дата', els.date), ...field('Нотатка', els.note), ...commentField());
     if (t === 'e' || t === 'i') parts.push(...receiptFields(), ...moreFields());
     if (rec?.src === 'mono') parts.push(h('p', { class: 'hint small' }, '🏦 Імпортовано з Монобанку'));
+    if (rec?.rv && (t === 'e' || t === 'i')) {
+      parts.push(h('p', { class: 'hint small' }, rec.rv === 'hold'
+        ? '↩️ Банк скасував це блокування суми — не рахується у витратах.'
+        : '↩️ Оплату повернули — ця операція і повернення не рахуються ні у витратах, ні в доходах.'),
+      h('button', { type: 'button', class: 'link small block', onclick: (e) => busy(e.currentTarget, 'Зберігаю…', async () => {
+        const pair = state.records.find((x) => x.id === rec.rv);
+        await saveRecord({ ...rec, rv: undefined }, rec.id);
+        if (pair) await saveRecord({ ...pair, rv: undefined }, pair.id);
+        saved = true;
+        sheet.close();
+        nav.rerender();
+        toast('Тепер рахується як звичайна операція');
+      }) }, 'Рахувати як звичайну операцію'));
+    }
     const save = h('button', { class: 'btn primary', type: 'submit' }, 'Зберегти');
     parts.push(save);
     if (isNew && (t === 'e' || t === 'i')) {
@@ -303,7 +322,8 @@ export function openEditor(rec, preset = {}) {
       t: draft.t, a, c: draft.c, d: draft.d, n: (draft.n || '').trim().slice(0, 200), ca: rec?.ca || Date.now(),
       cm: (draft.cm || '').trim().slice(0, COMMENT_MAX) || undefined,
     };
-    for (const k of ['src', 'ext', 'mcc', 'bal', 'hold']) if (rec?.[k] != null) base[k] = rec[k];
+    for (const k of ['src', 'ext', 'ext2', 'mcc', 'bal', 'bal2', 'hold', 'oa', 'oc']) if (rec?.[k] != null) base[k] = rec[k];
+    if (rec?.rv && (draft.t === 'e' || draft.t === 'i')) base.rv = rec.rv;
     let plain;
     if (draft.t === 'e' || draft.t === 'i') {
       if (!draft.cat) { toast('Обери категорію', 'err'); return; }
@@ -332,7 +352,11 @@ export function openEditor(rec, preset = {}) {
       await saveRecord(plain, rec?.id);
       saved = true;
       for (const id of removed) api.blobDelete(id).catch(() => {});
-      if (rememberRule && rec?.src === 'mono' && plain.cat) {
+      if (rememberRule && rec?.src === 'mono' && plain.t === 'x') {
+        const other = plain.acc === rec.acc ? plain.to : plain.acc;
+        st.rules[M.ruleKey(monoDesc(rec))] = { t: 'x', to: other };
+        saveSettings().catch(() => {});
+      } else if (rememberRule && rec?.src === 'mono' && plain.cat) {
         st.rules[M.ruleKey(monoDesc(rec))] = { cat: plain.cat, t: plain.t };
         saveSettings().catch(() => {});
       }
