@@ -19,9 +19,24 @@ export const DEBT_SUBS = {
 };
 
 const DEFAULT_CATEGORIES = {
-  e: ['🍔 Їжа', '🏠 Житло', '🧾 Комуналка', '🚗 Попутка', '🚌 Транспорт', '📱 Зв\'язок', '☕ Кафе',
-    '💊 Здоров\'я', '👕 Одяг', '🎉 Розваги', '🎁 Подарунки', '🔁 Підписки', '📦 Інше'],
-  i: ['💼 Зарплата', '💻 Підробіток', '👨‍👩‍👦 Від батьків', '🎁 Подарунок', '💳 Кешбек', '📈 Інвестиції', '📦 Інше'],
+  e: ['🍔 Їжа', '☕ Кафе', '🏠 Житло', '🧾 Комуналка', '🚗 Попутка', '🚌 Транспорт', '🚕 Таксі', '⛽ Пальне', '🚘 Авто',
+    '📱 Зв\'язок', '🛍 Покупки', '💻 Техніка', '🏡 Дім', '💊 Здоров\'я', '💄 Краса', '👕 Одяг', '🏋️ Спорт', '🎉 Розваги',
+    '✈️ Подорожі', '📚 Освіта', '🐾 Тварини', '📮 Пошта', '💸 Перекази людям', '💙 Донати', '🏛 Податки', '🛡 Страхування',
+    '🎁 Подарунки', '🔁 Підписки', '📦 Інше'],
+  i: ['💼 Зарплата', '💻 Підробіток', '👨‍👩‍👦 Від батьків', '🤝 Перекази від людей', '🎁 Подарунок', '💳 Кешбек',
+    '🏦 Відсотки', '↩️ Повернення', '🏷 Продаж', '📈 Інвестиції', '📦 Інше'],
+};
+// Набір стандартних категорій. Коли додаємо нові — збільшуємо номер, і в старих сейфах вони з'являться один раз
+// (якщо людина потім видалить категорію, вона більше не повернеться).
+export const CAT_VERSION = 2;
+const NEW_CATS = {
+  2: {
+    e: [['Таксі', '🚕 Таксі'], ['Пальне', '⛽ Пальне'], ['Авто', '🚘 Авто'], ['Покупки', '🛍 Покупки'], ['Техніка', '💻 Техніка'],
+      ['Дім', '🏡 Дім'], ['Краса', '💄 Краса'], ['Спорт', '🏋️ Спорт'], ['Подорожі', '✈️ Подорожі'], ['Освіта', '📚 Освіта'],
+      ['Тварини', '🐾 Тварини'], ['Пошта', '📮 Пошта'], ['Перекази', '💸 Перекази людям'], ['Донати', '💙 Донати'],
+      ['Податки', '🏛 Податки'], ['Страхування', '🛡 Страхування']],
+    i: [['Перекази', '🤝 Перекази від людей'], ['Відсотки', '🏦 Відсотки'], ['Повернення', '↩️ Повернення'], ['Продаж', '🏷 Продаж']],
+  },
 };
 const DEFAULT_ACCOUNTS = [
   { id: 'cash', name: '💵 Готівка', currency: 'UAH', start: 0 },
@@ -76,6 +91,21 @@ export function mergeSettings(raw) {
       if (!st.categories[t].includes(name)) st.categories[t].splice(Math.max(0, st.categories[t].length - 1), 0, name);
     }
   }
+  // нові стандартні категорії — в існуючий сейф один раз, перед «Інше»; схожу власну (за ключовим словом) не дублюємо
+  const catv = Number.isInteger(r.catv) ? r.catv : 1;
+  if (isObj(raw) && Array.isArray(r.categories?.e)) {
+    for (let v = catv + 1; v <= CAT_VERSION; v++) {
+      for (const t of ['e', 'i']) {
+        for (const [word, name] of NEW_CATS[v]?.[t] || []) {
+          const list = st.categories[t];
+          if (list.length >= 60 || list.some((c) => c.toLowerCase().includes(word.toLowerCase()))) continue;
+          const other = list.findIndex((c) => c.includes('Інше'));
+          list.splice(other >= 0 ? other : list.length, 0, name);
+        }
+      }
+    }
+  }
+  st.catv = CAT_VERSION;
   if (Array.isArray(r.accounts) && r.accounts.length) {
     st.accounts = r.accounts.filter((a) => isObj(a) && typeof a.id === 'string' && typeof a.name === 'string')
       .map((a) => ({
@@ -292,25 +322,122 @@ export function dueTemplates(st, now = today()) {
 
 // ---------- Монобанк ----------
 
-const MCC_GROUPS = [
-  ['Їжа', [5411, 5412, 5422, 5441, 5451, 5462, 5499]],
-  ['Кафе', [5811, 5812, 5813, 5814]],
-  ['Транспорт', [4011, 4111, 4112, 4121, 4131, 4784, 4789, 5541, 5542, 5983, 7512, 7523]],
-  ['Зв\'язок', [4812, 4814, 4816, 4821]],
-  ['Підписки', [4899, 5815, 5816, 5817, 5818, 7372]],
-  ['Здоров', [5122, 5912, 5975, 5976, 8011, 8021, 8031, 8041, 8042, 8043, 8049, 8050, 8062, 8071, 8099]],
-  ['Одяг', [5137, 5139, 5611, 5621, 5631, 5641, 5651, 5655, 5661, 5681, 5691, 5697, 5698, 5699, 5948]],
-  ['Розваги', [5735, 5942, 5994, 7832, 7841, 7922, 7929, 7932, 7933, 7941, 7991, 7994, 7996, 7997, 7998, 7999]],
-  ['Подарунки', [5193, 5945, 5947, 5992]],
-  ['Комуналка', [4900]],
-  ['Житло', [6513]],
-];
-const MCC_MAP = new Map(MCC_GROUPS.flatMap(([word, codes]) => codes.map((c) => [c, word])));
+const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
-function findCategory(st, t, word) {
+// [слова категорії за пріоритетом (якщо першої немає — беремо наступну), MCC-коди]
+const MCC_GROUPS = [
+  [['Їжа'], [5411, 5412, 5422, 5441, 5451, 5462, 5499, 5921]],
+  [['Кафе'], [5811, 5812, 5813, 5814]],
+  [['Таксі', 'Транспорт'], [4121]],
+  [['Пальне', 'Авто', 'Транспорт'], [5172, 5541, 5542, 5552, 5983]],
+  [['Авто', 'Транспорт'], [5013, 5511, 5521, 5531, 5532, 5533, 5571, 7523, 7531, 7534, 7535, 7538, 7542, 7549]],
+  [['Транспорт'], [4011, 4111, 4112, 4131, 4784, 4789, 7512, 7513]],
+  [['Подорожі', 'Розваги'], [...range(3000, 3299), ...range(3501, 3999), 4411, 4511, 4582, 4722, 4723, 7011, 7012, 7032, 7033]],
+  [['Зв\'язок'], [4812, 4814, 4816, 4821]],
+  [['Підписки'], [4899, 5815, 5817, 5818, 7372]],
+  [['Розваги'], [5735, 5816, 7832, 7841, 7911, 7922, 7929, 7932, 7933, 7991, 7994, 7995, 7996, 7998, 7999]],
+  [['Здоров'], [5047, 5122, 5912, 5975, 5976, 8011, 8021, 8031, 8041, 8042, 8043, 8049, 8050, 8062, 8071, 8099]],
+  [['Краса', 'Здоров'], [5977, 7230, 7297, 7298]],
+  [['Одяг'], [5137, 5139, 5611, 5621, 5631, 5641, 5651, 5661, 5681, 5691, 5697, 5698, 5699, 5931, 5948, 5949]],
+  [['Спорт', 'Розваги'], [5655, 5940, 5941, 7941, 7997]],
+  [['Техніка', 'Покупки'], [5045, 5065, 5722, 5732, 5734, 5946]],
+  [['Дім', 'Покупки'], [1520, 1711, 1731, 1740, 1750, 1761, 1771, 1799, 5021, 5039, 5200, 5211, 5231, 5251, 5261,
+    5712, 5713, 5714, 5718, 5719, 5950, 7641]],
+  [['Покупки'], [5262, 5300, 5309, 5310, 5311, 5331, 5399, 5944, 5964, 5965, 5966, 5969, 5999]],
+  [['Подарунки'], [5193, 5945, 5947, 5992]],
+  [['Освіта'], [5111, 5192, 5942, 5943, 8211, 8220, 8241, 8244, 8249, 8299, 8351]],
+  [['Тварини'], [742, 5995]],
+  [['Пошта'], [4214, 4215]],
+  [['Перекази'], [4829, 6536, 6537, 6538, 6540]],
+  [['Донати'], [8398, 8641, 8651, 8661, 8699]],
+  [['Податки'], [9211, 9222, 9223, 9311, 9399, 9402, 9405]],
+  [['Страхування'], [5960, 6300, 6381, 6399]],
+  [['Комуналка'], [4900]],
+  [['Житло'], [6513]],
+];
+const MCC_MAP = new Map(MCC_GROUPS.flatMap(([words, codes]) => codes.map((c) => [c, words])));
+const TRANSFER_MCC = new Set([4829, 6010, 6011, 6012, 6051, 6211, 6536, 6537, 6538, 6540]);
+
+// Збір / фонд / донат — раніше за MCC: такі операції часто йдуть із загальним кодом переказу
+const DONATE_RE = /фонд|збір на|донат|donat|повернись живим|savelife|prytula|притул|united ?24|госпітальєр|зсу|волонтер|на дрон|благодійн|charity/;
+
+// Назви мереж і сервісів — коли MCC немає або він нічого не каже. Без \b для кирилиці: у JS він її не розуміє.
+const KEYWORDS_E = [
+  [['Таксі', 'Транспорт'], /uber|bolt(?! ?food)|uklon|ontaxi|таксі|taxi/],
+  [['Кафе'], /mcdonald|макдонал|kfc|пузата|puzata|glovo|bolt ?food|starbucks|aroma ?kava|круасан|croissant|кав'?ярн|coffee|піц|pizza|суші|sushi/],
+  [['Їжа'], /сільпо|silpo|атб|\batb\b|novus|новус|варус|varus|фора|\bfora\b|\bmetro\b|ашан|auchan|велмарт|megamarket|мегамаркет|рукавичка|близенько|траш/],
+  [['Пальне', 'Авто', 'Транспорт'], /\bwog\b|okko|окко|socar|\bupg\b|shell|amic|брсм|\bklo\b|азс/],
+  [['Авто', 'Транспорт'], /автомий|car ?wash|шиномонтаж|autodoc|автозапчаст|parking|паркінг|паркуван/],
+  [['Транспорт'], /укрзалізниц|uz\.gov|ukrzaliznytsia|київ цифровий|kyiv digital|easyway|проїзд|маршрутк/],
+  [['Подорожі', 'Розваги'], /booking\.com|airbnb|hotel|готел|hostel|хостел|ryanair|wizz|airline|авіаквит|flixbus|blablacar/],
+  [['Зв\'язок'], /київстар|kyivstar|vodafone|водафон|lifecell|лайфсел|інтертелеком|volia|тріолан|triolan|datagroup|укртелеком|ukrtelecom/],
+  [['Підписки'], /netflix|spotify|youtube|apple\.com|icloud|google ?(one|storage|play)|megogo|мегого|sweet\.?tv|chatgpt|openai|patreon|telegram ?premium|deezer|anthropic|claude\.ai/],
+  [['Розваги'], /steam|playstation|xbox|nintendo|epic ?games|кінотеатр|multiplex|мультиплекс|планета кіно|cinema|театр|концерт|karabas|карабас/],
+  [['Здоров'], /аптек|apteka|\banc\b|подорожник|доброго дня|біла ромашка|медсервіс|сінево|synevo|dila|клінік|clinic|стоматолог|лікарн/],
+  [['Краса', 'Здоров'], /\beva\b|prostor|простор|watsons|барбер|barber|перукар|салон краси|манікюр/],
+  [['Техніка', 'Покупки'], /comfy|комфі|фокстрот|foxtrot|citrus|цитрус|\ballo\b|алло|moyo|мойо|eldorado|ельдорадо|ябко|yabko|istore/],
+  [['Дім', 'Покупки'], /епіцентр|epicentr|нова лінія|leroy|jysk|ikea/],
+  [['Покупки'], /rozetka|розетка|prom\.ua|\bolx\b|aliexpress|temu|amazon|kasta|answear|allegro|shein/],
+  [['Одяг'], /\bzara\b|h&m|reserved|waikiki|sinsay|colin'?s|intertop|befree|bershka|pull ?& ?bear|cropp|defacto/],
+  [['Спорт', 'Розваги'], /спортлайф|sportlife|fitness|фітнес|\bgym\b|спортзал|decathlon|intersport/],
+  [['Тварини'], /masterzoo|зоомагаз|зоотовар|ветеринар|petchoice/],
+  [['Освіта'], /udemy|coursera|prometheus|курси |школа|school|університет|university|книгарн|yakaboo|якабу/],
+  [['Пошта'], /нова пошта|nova ?poshta|novaposhta|укрпошта|ukrposhta|meest|justin/],
+  [['Комуналка'], /комунал|yasno|ясно|дтек|dtek|нафтогаз|naftogaz|газопостач|газмереж|водоканал|теплоенерго|осбб|енергозбут|обленерго/],
+  [['Податки'], /податк|\btax\b|дпс|штраф|держмито|diia/],
+  [['Страхування'], /страхов|insurance|осцпв|каско/],
+  [['Житло'], /оренд/],
+];
+const KEYWORDS_I = [
+  [['Зарплата'], /зарплат|заробітн|salary|аванс|payroll/],
+  [['Кешбек'], /кешбек|кешбэк|cashback/],
+  [['Відсотки', 'Інвестиції'], /відсотк|interest|депозит|deposit/],
+  [['Повернення'], /повернення|refund|reversal|відшкодуван|скасуван/],
+  [['Продаж'], /\bolx\b|продаж/],
+  [['Перекази'], /^від[: ]|переказ від|from[: ]/],
+];
+
+function findByWords(st, t, words) {
   const list = st.categories[t];
-  return (word && list.find((c) => c.toLowerCase().includes(word.toLowerCase())))
-    || list.find((c) => c.includes('Інше')) || list[list.length - 1];
+  for (const w of words || []) {
+    const c = list.find((x) => x.toLowerCase().includes(w.toLowerCase()));
+    if (c) return c;
+  }
+  return null;
+}
+
+export const otherCategory = (st, t) => st.categories[t].find((c) => c.includes('Інше')) || st.categories[t][st.categories[t].length - 1];
+
+/** Опис операції Моно з нотатки (без коментаря й суми в іншій валюті). */
+export const monoDesc = (rec) => (rec.n || '').split(' — ')[0].split(' (')[0];
+
+/** Категорія для операції банку: за MCC, назвою магазину чи сервісу; інакше «Інше». */
+export function guessCategory(st, t, mcc, text) {
+  const low = String(text || '').toLowerCase();
+  if (t === 'e') {
+    if (DONATE_RE.test(low)) { const c = findByWords(st, t, ['Донати']); if (c) return c; }
+    const byMcc = findByWords(st, t, MCC_MAP.get(mcc));
+    if (byMcc) return byMcc;
+    for (const [words, re] of KEYWORDS_E) if (re.test(low)) { const c = findByWords(st, t, words); if (c) return c; }
+  } else {
+    for (const [words, re] of KEYWORDS_I) if (re.test(low)) { const c = findByWords(st, t, words); if (c) return c; }
+    // надходження з кодом магазину — це повернення покупки; з кодом переказу — від людини
+    const c = TRANSFER_MCC.has(mcc) ? findByWords(st, t, ['Перекази']) : MCC_MAP.has(mcc) ? findByWords(st, t, ['Повернення']) : null;
+    if (c) return c;
+  }
+  return otherCategory(st, t);
+}
+
+/** Операції з Моно, що лежать в «Інше», але тепер підходять під іншу категорію: [запис, нова категорія]. */
+export function recategorizeOther(st, records) {
+  const out = [];
+  for (const r of records) {
+    if (r.src !== 'mono' || (r.t !== 'e' && r.t !== 'i') || r.cat !== otherCategory(st, r.t)) continue;
+    const rule = st.rules[ruleKey(monoDesc(r))];
+    const cat = rule && rule.t === r.t ? rule.cat : guessCategory(st, r.t, r.mcc, monoDesc(r));
+    if (cat && cat !== r.cat && st.categories[r.t].includes(cat)) out.push([r, cat]);
+  }
+  return out;
 }
 
 export function ruleKey(description) {
@@ -342,10 +469,8 @@ export function monoItemToRecord(item, accInfo, st, opts = {}) {
   if (atm && cash) return { ...base, t: 'x', to: cash.id };
   const rule = st.rules[ruleKey(desc)];
   if (rule) return { ...base, t: rule.t, cat: rule.cat };
-  if (out) return { ...base, t: 'e', cat: findCategory(st, 'e', MCC_MAP.get(item.mcc)) };
-  const low = desc.toLowerCase();
-  const word = /зарплат|заробітн|salary|аванс/.test(low) ? 'Зарплата' : /кешбек|cashback/.test(low) ? 'Кешбек' : null;
-  return { ...base, t: 'i', cat: findCategory(st, 'i', word) };
+  const t = out ? 'e' : 'i';
+  return { ...base, t, cat: guessCategory(st, t, item.mcc, desc) };
 }
 
 export const ATM_CAT = '🏧 Зняття готівки';

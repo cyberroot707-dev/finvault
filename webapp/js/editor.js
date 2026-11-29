@@ -13,7 +13,7 @@ const field = (label, el) => [h('div', { class: 'field-label' }, label), el];
 const accCur = (id) => M.accountById(state.settings, id)?.currency;
 const accOptions = (keepId) => state.settings.accounts.filter((a) => !a.archived || a.id === keepId).map((a) => [a.id, a.name]);
 const otherAccount = (id) => M.activeAccounts(state.settings).find((a) => a.id !== id)?.id || id;
-const monoDesc = (rec) => (rec.n || '').split(' — ')[0].split(' (')[0];
+const { monoDesc } = M;
 
 export function openEditor(rec, preset = {}) {
   if (!state.dek) return;

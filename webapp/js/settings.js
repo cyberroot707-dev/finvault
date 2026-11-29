@@ -426,6 +426,26 @@ function openSafeCreate() {
   amount.focus();
 }
 
+/** Операції з Моно, що лежать в «Інше», розкладаємо за новими правилами (MCC, назви магазинів). */
+async function recategorizeMono(btn) {
+  const st = state.settings;
+  const list = M.recategorizeOther(st, state.records);
+  if (!list.length) { toast('В «Інше» не лишилось операцій, які можна розпізнати'); return; }
+  const by = new Map();
+  for (const [, cat] of list) by.set(cat, (by.get(cat) || 0) + 1);
+  const top = [...by].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, n]) => `${c}: ${n}`).join(', ');
+  if (!(await confirmDialog(`Перенести ${list.length} операцій з «Інше»? ${top}${by.size > 6 ? '…' : ''}`))) return;
+  await busy(btn, 'Перерозкладаю…', async () => {
+    for (let i = 0; i < list.length; i++) {
+      const [rec, cat] = list[i];
+      btn.textContent = `Перерозкладаю ${i + 1} з ${list.length}…`;
+      await saveRecord({ ...rec, cat }, rec.id);
+    }
+    nav.rerender();
+    toast(`Перенесено: ${list.length}`);
+  });
+}
+
 /** Вікно категорії: перейменувати (зі старими записами), сховати або показати. */
 function openCategory(t, cat) {
   const st = state.settings;
@@ -541,6 +561,8 @@ export function renderSettings(root) {
     })));
 
   const m = st.mono;
+  const hasMono = state.records.some((r) => r.src === 'mono');
+  const recatBtn = hasMono ? listBtn('🗂 Перерозкласти «Інше» за категоріями', (e) => recategorizeMono(e.currentTarget)) : null;
   root.append(...section('🏦 Монобанк', ...(m ? [
     row('Картки', h('b', {}, Object.values(m.accounts).map((a) => M.accountName(st, a.acc)).join(', '))),
     row('Зв’язок', h('span', { class: 'hint' }, m.via === 'proxy' ? 'через сервер (Cloudflare)' : 'напряму з телефона')),
@@ -548,6 +570,7 @@ export function renderSettings(root) {
       Object.keys(st.rules).length ? h('button', { class: 'link small', onclick: async () => { st.rules = {}; await saveSettings(); nav.rerender(); } }, 'очистити') : null)),
     listBtn('🔄 Синхронізувати зараз (31 день)', () => syncNow({ days: 31 })),
     listBtn(historyJob() ? `▶️ Імпорт історії: продовжити (~${historyMinutesLeft()} хв)` : '📥 Підтягнути історію (рік або вся)', openMonoHistory),
+    recatBtn,
     listBtn('Відключити Монобанк', async () => {
       if (!(await confirmDialog('Відключити Монобанк? Уже імпортовані операції залишаться.'))) return;
       await disconnectMono();
@@ -557,6 +580,7 @@ export function renderSettings(root) {
   ] : [
     h('p', { class: 'hint' }, 'Операції з карток Моно з’являтимуться автоматично з позначкою 🏦. Сервер бачить їх лише в зашифрованому вигляді.'),
     listBtn('Підключити Монобанк', openMonoConnect),
+    recatBtn,
   ])));
 
   const balances = M.accountBalances(state.records, st);

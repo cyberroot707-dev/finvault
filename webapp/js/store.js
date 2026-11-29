@@ -51,7 +51,7 @@ export async function loadData(dek, settingsBlob) {
       if (M.validRecord(p)) out.push(M.normalizeRecord(p, r.id, settings)); else bad++;
     } catch { bad++; }
   }));
-  const needSave = !raw || raw.v !== 2 || !settings.vid;
+  const needSave = !raw || raw.v !== 2 || !settings.vid || raw.catv !== settings.catv;
   if (!settings.vid) settings.vid = C.newId();
   Object.assign(state, { dek, settings, records: out, lastActive: Date.now() });
   // перший запуск після оновлення: зберігаємо мігровані налаштування (рахунки, Попутка, ID сейфу)

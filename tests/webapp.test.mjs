@@ -199,7 +199,10 @@ ok('CSV експорт (з коментарями)');
   const st = M.mergeSettings(v1);
   assert.equal(st.v, 2);
   assert.equal(st.currency, 'USD');
-  assert.deepEqual(st.categories.e, ['Їжа', '🚗 Попутка', 'Інше']);
+  // v1 → v2 додає Попутку, а набір категорій v2 (Таксі, Пальне…) — теж, і все перед «Інше»
+  assert.deepEqual(st.categories.e.slice(0, 2), ['Їжа', '🚗 Попутка']);
+  assert.equal(st.categories.e.at(-1), 'Інше');
+  assert.ok(st.categories.e.includes('🚕 Таксі') && st.categories.i.includes('↩️ Повернення'));
   assert.ok(st.categories.i.includes('👨‍👩‍👦 Від батьків'));
   assert.deepEqual(st.accounts.map((a) => a.id), ['cash', 'privat', 'abank']);
   assert.equal(st.templates[0].title, '🚗 Попутка');
@@ -281,7 +284,8 @@ ok('CSV експорт (з коментарями)');
   const r1 = M.monoItemToRecord(base, accInfo, ms);
   assert.deepEqual([r1.t, r1.cat, r1.a, r1.src, r1.ext, r1.acc, r1.bal], ['e', '🍔 Їжа', 45050, 'mono', 'X1', 'm1', 999]);
   assert.equal(M.monoItemToRecord({ ...base, mcc: 5814 }, accInfo, ms).cat, '☕ Кафе');
-  assert.equal(M.monoItemToRecord({ ...base, mcc: 1234 }, accInfo, ms).cat, '📦 Інше');
+  assert.equal(M.monoItemToRecord({ ...base, mcc: 1234, description: 'Невідомий ФОП' }, accInfo, ms).cat, '📦 Інше');
+  assert.equal(M.monoItemToRecord({ ...base, mcc: 1234 }, accInfo, ms).cat, '🍔 Їжа'); // «Сільпо» — за назвою
   assert.equal(M.monoItemToRecord({ ...base, description: 'Кава тут 24' }, accInfo, ms).cat, '☕ Кафе');
   const atm = M.monoItemToRecord({ ...base, mcc: 6011, description: 'Банкомат' }, accInfo, ms);
   assert.deepEqual([atm.t, atm.to], ['x', 'cash']);
@@ -421,6 +425,57 @@ ok('CSV експорт (з коментарями)');
   assert.ok(match({ t: 'e', cat: from }));
   assert.ok(!match({ t: 'i', cat: from }));
   ok('перейменування категорії: список, сховані, бюджети, правила, швидкі кнопки; записи того ж типу');
+}
+
+// ---------- Монобанк: розширені категорії ----------
+{
+  const st = M.mergeSettings(null);
+  const acc = { acc: 'm1', currency: 'UAH' };
+  const op = (amount, mcc, description) => M.monoItemToRecord({ id: 'z' + mcc + amount, time: 1764324000, amount, currencyCode: 980, mcc, description }, acc, st).cat;
+  assert.equal(op(-15000, 4121, 'Uber'), '🚕 Таксі');
+  assert.equal(op(-15000, 9999, 'Bolt'), '🚕 Таксі');
+  assert.equal(op(-15000, 9999, 'Bolt Food'), '☕ Кафе');
+  assert.equal(op(-150000, 5542, 'WOG'), '⛽ Пальне');
+  assert.equal(op(-50000, 4829, 'Олена К.'), '💸 Перекази людям');
+  assert.equal(op(-50000, 4829, 'Повернись живим'), '💙 Донати');
+  assert.equal(op(-50000, 4829, 'На збір на дрони'), '💙 Донати');
+  assert.equal(op(-7000, 4215, 'Нова пошта'), '📮 Пошта');
+  assert.equal(op(-7000, 9999, 'NOVA POSHTA'), '📮 Пошта');
+  assert.equal(op(-99900, 5399, 'Rozetka'), '🛍 Покупки');
+  assert.equal(op(-99900, 5732, 'Comfy'), '💻 Техніка');
+  assert.equal(op(-30000, 5977, 'EVA'), '💄 Краса');
+  assert.equal(op(-30000, 5995, 'MasterZoo'), '🐾 Тварини');
+  assert.equal(op(-30000, 9311, 'Податок'), '🏛 Податки');
+  assert.equal(op(-29900, 9999, 'Netflix'), '🔁 Підписки');
+  assert.equal(op(-29900, 9999, 'Київстар'), '📱 Зв\'язок');
+  assert.equal(op(-29900, 9999, 'YASNO'), '🧾 Комуналка');
+  assert.equal(op(-29900, 3012, 'Ryanair'), '✈️ Подорожі');
+  // надходження
+  assert.equal(op(45050, 5411, 'Сільпо'), '↩️ Повернення');
+  assert.equal(op(50000, 4829, 'Від: Іван Петренко'), '🤝 Перекази від людей');
+  assert.equal(op(1500, 9999, 'Відсотки на залишок'), '🏦 Відсотки');
+  assert.equal(op(1500, 9999, 'Кешбек'), '💳 Кешбек');
+  assert.equal(op(100000, 9999, 'OLX доставка'), '🏷 Продаж');
+  // нової категорії немає (людина видалила) — запасна стара
+  const old = M.mergeSettings({ v: 2, catv: 2, categories: { e: ['🚌 Транспорт', '📦 Інше'], i: ['📦 Інше'] } });
+  assert.equal(M.monoItemToRecord({ id: 'q', time: 1764324000, amount: -100, currencyCode: 980, mcc: 5542, description: 'OKKO' }, acc, old).cat, '🚌 Транспорт');
+  assert.deepEqual(old.categories.e, ['🚌 Транспорт', '📦 Інше'], 'видалені категорії не повертаються (catv уже 2)');
+  // міграція старого сейфу: нові категорії один раз, без дублів власних
+  const mig = M.mergeSettings({ v: 2, categories: { e: ['🍔 Їжа', 'Моє таксі', '📦 Інше'], i: ['💼 Зарплата', '📦 Інше'] } });
+  assert.equal(mig.catv, M.CAT_VERSION);
+  assert.ok(!mig.categories.e.includes('🚕 Таксі'), 'власне «таксі» не дублюється');
+  assert.ok(mig.categories.e.includes('⛽ Пальне') && mig.categories.i.includes('🏦 Відсотки'));
+  assert.equal(mig.categories.e.at(-1), '📦 Інше');
+  // перерозкласти «Інше»
+  const recs = [
+    { id: 'a', t: 'e', src: 'mono', cat: '📦 Інше', mcc: 4121, n: 'Uklon' },
+    { id: 'b', t: 'e', src: 'mono', cat: '📦 Інше', mcc: 1, n: 'Незрозуміло що' },
+    { id: 'c', t: 'e', cat: '📦 Інше', mcc: 4121, n: 'вручну' },
+    { id: 'd', t: 'i', src: 'mono', cat: '📦 Інше', mcc: 4829, n: 'Від: Мама' },
+    { id: 'e', t: 'e', src: 'mono', cat: '🍔 Їжа', mcc: 4121, n: 'Uber' },
+  ];
+  assert.deepEqual(M.recategorizeOther(st, recs).map(([r, c]) => [r.id, c]), [['a', '🚕 Таксі'], ['d', '🤝 Перекази від людей']]);
+  ok('Монобанк: таксі, пальне, перекази, донати, пошта, покупки, повернення, відсотки; міграція і «Перерозкласти»');
 }
 
 // ---------- Версії: застосунок, сервер і VERSION мають збігатися ----------
