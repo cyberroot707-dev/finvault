@@ -5,7 +5,7 @@ import * as R from './reports.js';
 import { api } from './api.js';
 import { state, saveRecord, removeRecord, saveSettings, nav, money } from './store.js';
 import { h, toast, openSheet, busy, haptic, confirmDialog, seg, select, chipsPicker } from './ui.js';
-import { uploadPhoto, thumb, viewPhoto, scanReceiptQr, fiscalLine, takePhotoInApp, cameraBlocked, blockCamera } from './receipts.js';
+import { uploadPhoto, thumb, viewPhoto, scanReceiptQr, fiscalLine, takePhotoInApp, cameraApi, cameraError } from './receipts.js';
 
 export const COMMENT_MAX = 1000;
 
@@ -124,17 +124,24 @@ export function openEditor(rec, preset = {}) {
     const camBtn = h('button', {
       type: 'button', class: 'btn ghost half',
       onclick: async () => {
-        if (!cameraBlocked()) {
+        let reason;
+        if (!cameraApi()) {
+          reason = 'Ця версія Telegram не дає застосункам камеру (немає getUserMedia). Онови Telegram.';
+        } else {
           try {
             const blob = await takePhotoInApp();
             if (blob) await addPhoto(blob);
             return;
-          } catch {
-            blockCamera();
-            toast('Камера в застосунку недоступна. У галереї Telegram перша плитка — камера', 'err');
+          } catch (e) {
+            reason = cameraError(e);
           }
         }
-        camInput.click();
+        // Пояснюємо причину у вікні (тост сховався б під галереєю), а галерею відкриваємо окремим дотиком
+        const why = openSheet('Камера недоступна');
+        why.body.append(
+          h('p', {}, reason),
+          h('p', { class: 'hint small' }, 'У галереї Telegram перша плитка — камера: нею теж можна зняти чек.'),
+          h('button', { type: 'button', class: 'btn primary', onclick: () => { why.close(); camInput.click(); } }, '🖼 Відкрити галерею'));
       },
     }, '📷 Камера');
     const galBtn = h('button', { type: 'button', class: 'btn ghost half', onclick: () => galInput.click() }, '🖼 Галерея');

@@ -98,9 +98,18 @@ export async function compressImage(file) {
 // Telegram на Android ігнорує <input capture> і відкриває свою галерею, тому знімаємо самі через getUserMedia.
 // Якщо доступу до камери не дали — до кінця сесії йдемо запасним шляхом (вибір файлу).
 
-let camBlocked = false;
-export const cameraBlocked = () => camBlocked || !navigator.mediaDevices?.getUserMedia;
-export const blockCamera = () => { camBlocked = true; };
+export const cameraApi = () => !!navigator.mediaDevices?.getUserMedia;
+
+/** Зрозуміле пояснення, чому камера в застосунку не відкрилась (щоб не мовчки падати в галерею). */
+export function cameraError(e) {
+  const name = e?.name || 'Error';
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return `Telegram не дав доступу до камери (${name}). Перевір: Налаштування телефону → Застосунки → Telegram → Дозволи → Камера → «Дозволити». Якщо Telegram питав дозвіл для бота — натисни «Дозволити».`;
+  }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return `Камеру не знайдено (${name}).`;
+  if (name === 'NotReadableError' || name === 'AbortError') return `Камера зайнята іншим застосунком (${name}). Закрий його і спробуй ще раз.`;
+  return `Камера в застосунку недоступна (${name}${e?.message ? ': ' + e.message : ''}).`;
+}
 
 const withTimeout = (p, ms) => Promise.race([p, new Promise((res) => setTimeout(() => res(null), ms))]);
 
