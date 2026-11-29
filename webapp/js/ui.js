@@ -31,6 +31,7 @@ const $app = () => document.getElementById('app');
 export function show(...nodes) {
   setKeyHandler(null);
   $app().replaceChildren(...nodes.filter(Boolean));
+  syncBackButton(); // новий екран — кнопка «Назад» Telegram (і «назад» Android) показується лише там, де є куди повертатись
 }
 
 // ---------- Сповіщення (з кнопкою дії, напр. «Скасувати») ----------
@@ -151,9 +152,13 @@ export function closeAllSheets() {
   while (sheets.length) sheets[sheets.length - 1].close();
 }
 
+// «Назад» поза вікнами (напр. Історія / Налаштування → Огляд). Задає app.js.
+export const backNav = { canGoBack: () => false, goBack: () => {} };
+
+/** Кнопка «Назад» Telegram видима — тоді й системне «назад» Android іде в застосунок, а не закриває його. */
 export function syncBackButton() {
   if (!ver('6.1')) return;
-  if (sheets.length) tg.BackButton.show(); else tg.BackButton.hide();
+  if (sheets.length || backNav.canGoBack()) tg.BackButton.show(); else tg.BackButton.hide();
 }
 
 // ---------- Дрібні елементи ----------

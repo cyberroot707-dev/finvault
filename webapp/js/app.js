@@ -5,7 +5,7 @@ import * as R from './reports.js';
 import { api } from './api.js';
 import { CONFIG } from './config.js';
 import { state, nav, loadData, clearSession, saveSettings } from './store.js';
-import { h, tg, ver, show, toast, haptic, busy, copyText, pinPad, closeAllSheets, sheets, openSheet } from './ui.js';
+import { h, tg, ver, show, toast, haptic, busy, copyText, pinPad, closeAllSheets, sheets, openSheet, backNav } from './ui.js';
 import {
   getDeviceLock, unlockWithPin, unlockAuto, unlockBio, forgetDeviceLock, pinCreator, createPin, pinSkipped, setPinSkipped,
   bioInfo,
@@ -348,7 +348,16 @@ async function boot() {
     tg.ready();
     tg.expand?.();
     if (ver('7.7')) tg.disableVerticalSwipes();
-    if (ver('6.1')) tg.BackButton.onClick(() => sheets[sheets.length - 1]?.close());
+    // «Назад» (кнопка Telegram або жест / кнопка Android): спершу закриває вікно, далі — з Історії
+    // чи Налаштувань на Огляд; на Огляді кнопка схована, тож «назад» закриває застосунок, як звично
+    backNav.canGoBack = () => !!state.dek && state.tab !== 'report';
+    backNav.goBack = () => { state.tab = 'report'; renderMain(); window.scrollTo(0, 0); };
+    if (ver('6.1')) {
+      tg.BackButton.onClick(() => {
+        if (sheets.length) sheets[sheets.length - 1].close();
+        else if (backNav.canGoBack()) backNav.goBack();
+      });
+    }
   }
   initTheme();
   if (!IN_TG && !CONFIG.LOCAL) {
