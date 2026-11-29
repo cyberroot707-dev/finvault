@@ -3,14 +3,14 @@ import * as C from './crypto.js';
 import * as M from './model.js';
 import * as R from './reports.js';
 import { api } from './api.js';
-import { state, saveSettings, saveRecord, nav, money } from './store.js';
+import { state, saveSettings, saveRecord, removeRecord, nav, money } from './store.js';
 import { h, tg, ver, toast, openSheet, busy, haptic, confirmDialog, select, section, copyText } from './ui.js';
 import {
   getDeviceLock, createPin, createAuto, createBio, disableDeviceLock, pinCreator, bioInfo, bioName, bioOpenSettings, MODES, setPinSkipped,
 } from './pin.js';
 import { THEMES, currentTheme, saveTheme } from './theme.js';
 import { VERSION } from './version.js';
-import { openMonoConnect, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft, markReversals } from './mono.js';
+import { openMonoConnect, openMonoCards, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft, markReversals } from './mono.js';
 import { openTemplateEditor, openEditor } from './editor.js';
 import { openBackupHelp } from './overview.js';
 
@@ -432,9 +432,12 @@ function openSafeCreate() {
  */
 async function recategorizeMono(btn) {
   const st = state.settings;
-  const list = M.reclassifyMono(st, state.records);
-  const reversals = M.findReversalPairs(state.records).length;
-  if (!list.length && !reversals) { toast('Усе вже розкладено — змінювати нічого'); return; }
+  // спершу пари між своїми картками Моно (зокрема ₴ → $): їхні записи далі не чіпаємо
+  const ownPairs = M.findOwnTransferPairs(state.records);
+  const inPairs = new Set(ownPairs.flatMap(({ out, inn }) => [out.id, inn.id]));
+  const list = M.reclassifyMono(st, state.records).filter(([r]) => !inPairs.has(r.id));
+  const reversals = M.findReversalPairs(state.records.filter((r) => !inPairs.has(r.id))).length;
+  if (!list.length && !reversals && !ownPairs.length) { toast('Усе вже розкладено — змінювати нічого'); return; }
   const by = new Map();
   let own = 0;
   for (const [, patch] of list) {
@@ -443,9 +446,20 @@ async function recategorizeMono(btn) {
   const lines = [...by].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, n]) => `${c}: ${n}`);
   if (by.size > 6) lines.push('…');
   if (own) lines.push(`↔ на свої картки (переказ, не витрата): ${own}`);
+  if (ownPairs.length) lines.push(`↔ між своїми картками Моно: ${ownPairs.length}`);
   if (reversals) lines.push(`↩️ скасовані оплати (не рахувати): ${reversals}`);
-  if (!(await confirmDialog(`Змінити ${list.length + reversals * 2} операцій?\n${lines.join('\n')}`))) return;
+  const total = list.length + reversals * 2 + ownPairs.length * 2;
+  // найважливіше — перекази собі і скасування — ставимо на початок, бо вікно Telegram обрізає довгий текст
+  lines.sort((a, b) => (/^[↔↩]/.test(b) ? 1 : 0) - (/^[↔↩]/.test(a) ? 1 : 0));
+  if (!(await confirmDialog(`Змінити ${total} операцій?\n${lines.join('\n')}`))) return;
   await busy(btn, 'Перерозкладаю…', async () => {
+    for (let i = 0; i < ownPairs.length; i++) {
+      const { out, inn } = ownPairs[i];
+      btn.textContent = `Свої картки ${i + 1} з ${ownPairs.length}…`;
+      const merged = M.mergeOwnTransfer(out, inn);
+      await saveRecord({ ...merged, ph: [...(out.ph || []), ...(inn.ph || [])], fisc: out.fisc, cm: out.cm || inn.cm }, out.id);
+      await removeRecord({ ...inn, ph: [] }); // фото (якщо були) переїхали в об'єднаний запис
+    }
     for (let i = 0; i < list.length; i++) {
       const [rec, patch] = list[i];
       btn.textContent = `Перерозкладаю ${i + 1} з ${list.length}…`;
@@ -453,8 +467,98 @@ async function recategorizeMono(btn) {
     }
     if (reversals) { btn.textContent = 'Скасовані оплати…'; await markReversals(); }
     nav.rerender();
-    toast(`Готово: змінено ${list.length + reversals * 2}`);
+    toast(`Готово: змінено ${total}`);
   });
+}
+
+/**
+ * «Мої картки»: які отримувачі з «Перекази…» — це насправді я (інша моя картка). Для кожного — правило
+ * «опис → переказ на мій рахунок»; воно діє і на старі операції, і на нові (в обидва боки).
+ */
+function openOwnCards() {
+  const st = state.settings;
+  const sheet = openSheet('↔ Мої картки');
+  draw();
+
+  function applyRule(key) {
+    const list = M.reclassifyMono(st, state.records).filter(([r]) => M.ruleKey(M.monoDesc(r)) === key && r.t !== 'x');
+    return (async () => {
+      for (const [rec, patch] of list) if (patch.t === 'x') await saveRecord({ ...rec, ...patch }, rec.id);
+      return list.filter(([, p]) => p.t === 'x').length;
+    })();
+  }
+
+  function pickAccount(label, currency, onPick) {
+    const pick = openSheet('Куди ці перекази?');
+    const options = st.accounts.filter((a) => !a.archived && a.currency === currency);
+    pick.body.append(
+      h('p', { class: 'hint' }, `«${label}» — це твій рахунок:`),
+      ...options.map((a) => h('button', { class: 'list-row', onclick: () => { pick.close(); onPick(a.id); } }, h('span', { class: 'grow' }, a.name))),
+      h('p', { class: 'hint small' }, 'Немає потрібного? Додай рахунок у Налаштування → Рахунки (тієї ж валюти).'));
+  }
+
+  function addRule(key, label, accId, btn) {
+    st.rules[key] = { t: 'x', to: accId };
+    busy(btn, 'Зберігаю…', async () => {
+      await saveSettings();
+      const n = await applyRule(key);
+      nav.rerender();
+      toast(`«${label}» → ${M.accountName(st, accId)}${n ? `, змінено операцій: ${n}` : ''}`);
+      draw();
+    });
+  }
+
+  function draw() {
+    const rules = Object.entries(st.rules).filter(([, r]) => r.t === 'x');
+    // кандидати: отримувачі з «Перекази…» серед операцій Моно, найчастіші
+    const groups = new Map();
+    for (const r of state.records) {
+      if (r.src !== 'mono' || (r.t !== 'e' && r.t !== 'i') || r.rv || !/перекази/i.test(r.cat || '')) continue;
+      const label = M.monoDesc(r);
+      const key = M.ruleKey(label);
+      if (!key || st.rules[key]) continue;
+      const g = groups.get(key) || { key, label, n: 0, c: r.c };
+      g.n++;
+      groups.set(key, g);
+    }
+    const cand = [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 25);
+    const monoCards = Object.values(st.mono?.accounts || {}).map((a) => M.accountName(st, a.acc)).join(', ');
+
+    const input = h('input', { type: 'text', maxlength: 60, placeholder: 'Як у Моно, напр. «Руслан П.»' });
+    const accSel = select(st.accounts.filter((a) => !a.archived).map((a) => [a.id, a.name]), st.accounts.find((a) => a.id === 'privat') ? 'privat' : st.accounts[0]?.id, () => {});
+    const addBtn = h('button', { class: 'btn small', type: 'submit' }, 'Додати');
+
+    sheet.body.replaceChildren(
+      h('p', { class: 'hint' }, 'Переказ між своїми картками — не витрата і не дохід. Тут видно, кому ти переказував; познач, які з них — це ти.'),
+      h('div', { class: 'field-label' }, 'Рахується само'),
+      h('div', { class: 'card' },
+        h('p', { class: 'hint small' }, `🏦 Між підключеними картками Моно (зокрема ₴ → $)${monoCards ? `: ${monoCards}` : ''}.`),
+        st.mono ? h('button', { class: 'link small', onclick: () => { sheet.close(); openMonoCards(); } }, '💳 Підключити ще картку Моно (напр. доларову)') : null,
+        h('p', { class: 'hint small' }, '💳 «Приват я», «А-Банк я» — на твій рахунок у тому банку.')),
+      h('div', { class: 'field-label' }, 'Це я? (з «Перекази людям» і «від людей»)'),
+      cand.length
+        ? h('div', { class: 'card' }, cand.map((g) => h('div', { class: 'list-row' },
+          h('span', { class: 'grow' }, g.label, h('span', { class: 'hint small' }, `  ×${g.n}`)),
+          h('button', { class: 'btn small', onclick: (e) => { const b = e.currentTarget; pickAccount(g.label, g.c, (acc) => addRule(g.key, g.label, acc, b)); } }, 'Це я'))))
+        : h('p', { class: 'hint small' }, 'Немає отримувачів, яких ще не розібрано.'),
+      h('div', { class: 'field-label' }, 'Мої картки (правила)'),
+      rules.length
+        ? h('div', { class: 'card' }, rules.map(([key, r]) => h('div', { class: 'list-row' },
+          h('span', { class: 'grow' }, `«${key}» → ${M.accountName(st, r.to) || '?'}`),
+          h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕'))))
+        : h('p', { class: 'hint small' }, 'Поки немає.'),
+      h('form', {
+        class: 'inline-form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const label = input.value.trim();
+          const key = M.ruleKey(label);
+          if (!key) { toast('Впиши опис, як його показує Моно', 'err'); return; }
+          addRule(key, label, accSel.value, addBtn);
+        },
+      }, input, accSel, addBtn),
+      h('p', { class: 'hint small' }, 'Правило діє в обидва боки: переказ туди — «Моно → рахунок», звідти — «рахунок → Моно».'));
+  }
 }
 
 /** Вікно категорії: перейменувати (зі старими записами), сховати або показати. */
@@ -574,6 +678,7 @@ export function renderSettings(root) {
   const m = st.mono;
   const hasMono = state.records.some((r) => r.src === 'mono');
   const recatBtn = hasMono ? listBtn('🗂 Перерозкласти операції Моно', (e) => recategorizeMono(e.currentTarget)) : null;
+  const ownBtn = hasMono ? listBtn('↔ Мої картки (перекази собі)', openOwnCards) : null;
   root.append(...section('🏦 Монобанк', ...(m ? [
     row('Картки', h('b', {}, Object.values(m.accounts).map((a) => M.accountName(st, a.acc)).join(', '))),
     row('Зв’язок', h('span', { class: 'hint' }, m.via === 'proxy' ? 'через сервер (Cloudflare)' : 'напряму з телефона')),
@@ -581,6 +686,8 @@ export function renderSettings(root) {
       Object.keys(st.rules).length ? h('button', { class: 'link small', onclick: async () => { st.rules = {}; await saveSettings(); nav.rerender(); } }, 'очистити') : null)),
     listBtn('🔄 Синхронізувати зараз (31 день)', () => syncNow({ days: 31 })),
     listBtn(historyJob() ? `▶️ Імпорт історії: продовжити (~${historyMinutesLeft()} хв)` : '📥 Підтягнути історію (рік або вся)', openMonoHistory),
+    listBtn('💳 Картки Моно (додати / прибрати)', openMonoCards),
+    ownBtn,
     recatBtn,
     listBtn('Відключити Монобанк', async () => {
       if (!(await confirmDialog('Відключити Монобанк? Уже імпортовані операції залишаться.'))) return;
@@ -591,6 +698,7 @@ export function renderSettings(root) {
   ] : [
     h('p', { class: 'hint' }, 'Операції з карток Моно з’являтимуться автоматично з позначкою 🏦. Сервер бачить їх лише в зашифрованому вигляді.'),
     listBtn('Підключити Монобанк', openMonoConnect),
+    ownBtn,
     recatBtn,
   ])));
 

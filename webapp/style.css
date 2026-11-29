@@ -257,7 +257,9 @@ input[type="checkbox"] { width: 20px; height: 20px; margin: 0 8px 0 0; accent-co
 .chip.on { background: var(--accent); color: var(--accent-text); border-color: transparent; }
 .chip.removable { display: inline-flex; align-items: center; gap: 6px; padding-right: 6px; flex: none; max-width: 100%; }
 .chip.removable .chip-del { flex: none; border: 0; background: var(--sep); border-radius: 50%; width: 22px; height: 22px; font-size: 11px; line-height: 1; padding: 0; }
-.inline-form { display: flex; align-items: center; margin-top: 8px; }
+.inline-form { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.inline-form input { flex: 1; min-width: 0; }
+.inline-form select { flex: none; max-width: 38%; }
 .csv { font: 12px/1.4 ui-monospace, Menlo, monospace; resize: vertical; }
 
 /* ---------- Сповіщення ---------- */

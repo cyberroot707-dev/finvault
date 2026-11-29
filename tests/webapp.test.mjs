@@ -534,6 +534,23 @@ ok('CSV експорт (з коментарями)');
   assert.ok(R.countable({ t: 'e', a: 1 }) && !R.countable({ t: 'e', a: 1, rv: 'R2' }));
   assert.deepEqual(M.findReversalPairs([{ ...o1, rv: 'R2' }, { ...o2, rv: 'R1' }]), []);
   ok('Монобанк: «Приват я» → переказ на свою картку, ФОП → покупки, правило-переказ, скасовані оплати (Oracle $) не рахуються');
+
+  // обмін між своїми картками Моно: −4150 ₴ (операція 1.00 $) на гривневій і +1.00 $ на доларовій
+  const t0 = 1764324000000;
+  const uah = { id: 'U1', t: 'e', src: 'mono', acc: 'm1', a: 4150, c: 'UAH', ca: t0, n: 'Купівля валюти (1.00 USD)', oa: 100, oc: 'USD', cat: '💸 Перекази людям', ext: 'e1' };
+  const usd = { id: 'D1', t: 'i', src: 'mono', acc: 'mUSD', a: 100, c: 'USD', ca: t0 + 20_000, n: 'З гривневого рахунку', cat: '📦 Інше', ext: 'e2' };
+  // без oa — сума з нотатки іншої сторони: +41.50 ₴ записано як «(41.50 UAH)» на доларовій
+  const uah2 = { id: 'U2', t: 'e', src: 'mono', acc: 'm1', a: 8300, c: 'UAH', ca: t0 + 600_000, n: 'Олена', cat: 'x', ext: 'e3' };
+  const usd2 = { id: 'D2', t: 'i', src: 'mono', acc: 'mUSD', a: 200, c: 'USD', ca: t0 + 630_000, n: 'Поповнення (83.00 UAH)', cat: 'x', ext: 'e4' };
+  // різні валюти без зв'язку і не поруч у часі — не пара
+  const lone = { id: 'L1', t: 'i', src: 'mono', acc: 'mUSD', a: 500, c: 'USD', ca: t0 + 5_000_000, n: 'Від: Джон', cat: 'x', ext: 'e5' };
+  const fxPairs = M.findOwnTransferPairs([uah, usd, uah2, usd2, lone]).map(({ out: a, inn: b }) => `${a.id}>${b.id}`);
+  assert.deepEqual(fxPairs, ['U1>D1', 'U2>D2']);
+  const merged = M.mergeOwnTransfer(uah, usd);
+  assert.deepEqual([merged.t, merged.acc, merged.to, merged.a, merged.c, merged.a2, merged.c2, merged.ext, merged.ext2],
+    ['x', 'm1', 'mUSD', 4150, 'UAH', 100, 'USD', 'e1', 'e2']);
+  assert.match(merged.n, /обмін валют/);
+  ok('свої картки Моно: переказ ₴ → $ склеюється в один переказ з обміном (за сумою операції у валюті)');
 }
 
 // ---------- Версії: застосунок, сервер і VERSION мають збігатися ----------

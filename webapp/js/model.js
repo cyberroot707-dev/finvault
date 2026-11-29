@@ -584,23 +584,32 @@ export const ATM_CAT = '🏧 Зняття готівки';
  * Знаходимо такі пари (та сама сума й валюта, різні картки, до 3 хвилин різниці), щоб зробити з них
  * один переказ і не рахувати двічі як витрату й дохід.
  */
+const FX_RE = /валют|долар|usd|eur|євро|обмін|конверт|купівля|продаж/;
+
+/**
+ * Пари «−X на одній своїй картці Моно / +X на іншій» до 3 хвилин різниці.
+ * Та сама валюта — та сама сума. Обмін (₴ → $): сума однієї операції у валюті іншої картки
+ * (oa/oc або «(1.00 USD)» у нотатці) дорівнює сумі другої; або обидві до 2 хв і в описі «валюта/долар/обмін».
+ */
 export function findOwnTransferPairs(records, maxGapMs = 180_000) {
-  const mono = records.filter((r) => r.src === 'mono' && (r.t === 'e' || r.t === 'i') && !r.w && r.acc && Number.isFinite(r.ca));
-  const ins = new Map();
-  for (const r of mono) {
-    if (r.t !== 'i') continue;
-    const k = `${r.a}|${r.c}`;
-    if (!ins.has(k)) ins.set(k, []);
-    ins.get(k).push(r);
-  }
+  const mono = records.filter((r) => r.src === 'mono' && (r.t === 'e' || r.t === 'i') && !r.w && !r.rv && r.acc && Number.isFinite(r.ca));
+  const ins = mono.filter((r) => r.t === 'i');
+  const linked = (o, i) => {
+    if (o.c === i.c) return o.a === i.a;
+    if (origKey(o) === `${i.a}|${i.c}` || origKey(i) === `${o.a}|${o.c}`) return true;
+    return Math.abs(i.ca - o.ca) <= 120_000 && (FX_RE.test(monoDesc(o).toLowerCase()) || FX_RE.test(monoDesc(i).toLowerCase()));
+  };
   const used = new Set();
   const pairs = [];
   for (const o of mono.filter((r) => r.t === 'e').sort((x, y) => x.ca - y.ca)) {
     let best = null;
-    for (const i of ins.get(`${o.a}|${o.c}`) || []) {
+    for (const i of ins) {
       if (used.has(i) || i.acc === o.acc) continue;
       const gap = Math.abs(i.ca - o.ca);
-      if (gap <= maxGapMs && (!best || gap < Math.abs(best.ca - o.ca))) best = i;
+      if (gap > maxGapMs || !linked(o, i)) continue;
+      // спершу точний збіг валюти й суми, далі — найближчий у часі
+      const score = (x) => (x.c === o.c ? 0 : 1) * 1e9 + Math.abs(x.ca - o.ca);
+      if (!best || score(i) < score(best)) best = i;
     }
     if (best) { used.add(best); pairs.push({ out: o, inn: best }); }
   }
@@ -609,9 +618,11 @@ export function findOwnTransferPairs(records, maxGapMs = 180_000) {
 
 /** Пара з findOwnTransferPairs → один запис-переказ (обидва ID Моно зберігаються, щоб не імпортувати вдруге). */
 export function mergeOwnTransfer(out, inn) {
+  const fx = out.c !== inn.c;
   return {
-    t: 'x', a: out.a, c: out.c, acc: out.acc, to: inn.acc, d: out.d, n: 'Між своїми картками',
+    t: 'x', a: out.a, c: out.c, acc: out.acc, to: inn.acc, d: out.d, n: fx ? 'Між своїми картками (обмін валют)' : 'Між своїми картками',
     ca: out.ca, src: 'mono', ext: out.ext, ext2: inn.ext,
+    ...(fx ? { a2: inn.a, c2: inn.c } : {}),
     ...(Number.isInteger(out.bal) ? { bal: out.bal } : {}), ...(Number.isInteger(inn.bal) ? { bal2: inn.bal } : {}),
   };
 }

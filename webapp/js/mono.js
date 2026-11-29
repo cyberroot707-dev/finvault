@@ -359,6 +359,58 @@ export async function disconnectMono() {
   await saveSettings();
 }
 
+/** Змінити, які картки Моно підключені (напр. додати доларову, щоб перекази ₴ → $ склеювались). */
+export async function openMonoCards() {
+  const st = state.settings;
+  const m = st.mono;
+  if (!m) return;
+  const sheet = openSheet('Картки Моно');
+  sheet.body.append(h('p', { class: 'hint' }, 'Завантажую картки з Монобанку…'));
+  let info;
+  try {
+    info = await monoCall('GET', '/personal/client-info');
+  } catch (e) {
+    sheet.body.replaceChildren(h('p', {}, e.message), h('button', { class: 'btn ghost', onclick: () => sheet.close() }, 'Закрити'));
+    return;
+  }
+  if (sheet.closed) return;
+  const accounts = (info.accounts || []).filter((a) => M.CUR_BY_NUM[a.currencyCode]);
+  const checks = accounts.map((a) => ({ a, el: h('input', { type: 'checkbox', checked: !!m.accounts[a.id] }) }));
+  const btn = h('button', { class: 'btn primary' }, 'Зберегти');
+  btn.addEventListener('click', () => busy(btn, 'Зберігаю…', async () => {
+    const chosen = checks.filter((c) => c.el.checked).map((c) => c.a);
+    if (!chosen.length) { toast('Обери хоча б одну картку', 'err'); return; }
+    const added = [];
+    const next = {};
+    for (const a of chosen) {
+      if (m.accounts[a.id]) { next[a.id] = m.accounts[a.id]; continue; }
+      const currency = M.CUR_BY_NUM[a.currencyCode];
+      let local = st.accounts.find((x) => x.mono === a.id);
+      if (!local) {
+        local = { id: 'm_' + C.newId().slice(0, 10), name: M.monoAccountName(a), currency, start: 0, mono: a.id };
+        st.accounts.push(local);
+      }
+      local.archived = false;
+      next[a.id] = { acc: local.id, currency, last: Math.floor(Date.now() / 1000) };
+      added.push(a);
+    }
+    m.accounts = next;
+    await saveSettings();
+    sheet.close();
+    nav.rerender();
+    // нові картки: підтягуємо останній місяць — перекази між картками склеяться з уже наявними операціями
+    if (added.length) syncNow({ days: 31 });
+    else toast('Збережено');
+  }));
+  sheet.body.replaceChildren(
+    h('p', {}, 'Які картки враховувати:'),
+    h('div', { class: 'card' }, checks.map(({ a, el }) => h('label', { class: 'check-row' }, el,
+      h('span', { class: 'grow' }, M.monoAccountName(a)),
+      h('b', {}, R.fmtMoney(a.balance, M.CUR_BY_NUM[a.currencyCode]))))),
+    h('p', { class: 'hint small' }, 'Перекази між підключеними картками (зокрема ₴ → $) — це не витрата і не дохід: вони склеюються в один переказ. Нові картки одразу підтягнуть останні 31 день.'),
+    btn);
+}
+
 export function openMonoConnect() {
   const sheet = openSheet('Підключити Монобанк');
   let token = '';
