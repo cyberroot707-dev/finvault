@@ -459,3 +459,9 @@ html.theme-black .quick, html.theme-black .acc-chip { box-shadow: none; }
 .thumb { position: relative; }
 .thumb-cm { position: absolute; right: 3px; bottom: 3px; font-size: 13px; line-height: 1; padding: 2px 3px; border-radius: 6px; background: rgba(0,0,0,.45); }
 .photo-caption { white-space: pre-wrap; margin: 10px 2px; }
+
+/* ---------- Екран картки і «Мої картки» ---------- */
+.link-row { border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; min-width: 0; }
+.list-row .link-row { flex: 1; }
+.cat-row.on .cat-name { font-weight: 700; }
+.cat-row.on .bar-track { outline: 1px solid var(--accent); }

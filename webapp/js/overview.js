@@ -4,6 +4,7 @@ import * as R from './reports.js';
 import { state, nav, money, compact } from './store.js';
 import { h, s, seg, openSheet } from './ui.js';
 import { openEditor, quickAdd, openTemplateEditor, addDueTemplate, skipDueTemplate, openWorkSheet } from './editor.js';
+import { openAccountView } from './account.js';
 
 const KINDS = [['week', 'Тиждень'], ['month', 'Місяць'], ['quarter', 'Квартал'], ['year', 'Рік'], ['custom', 'Період']];
 export const COLORS = ['#4f7cff', '#ff8a3d', '#22b07d', '#e8505b', '#a26bfa', '#f2b705', '#2bb3c0',
@@ -325,6 +326,8 @@ export function renderReport(root) {
       h('div', { class: `stat-value ${sum.balance >= 0 ? 'income' : 'expense'}` }, money(sum.balance, cur, true)),
       h('div', { class: 'delta' }, `▲▼ — до попереднього періоду (${R.periodLabel(rs.kind, prev)})`))));
 
+  // вибрана картка → її операції по днях: дата, час, де, сума і залишок на кінець дня
+  if (rs.acc) add(root, h('button', { class: 'btn ghost', onclick: () => openAccountView(rs.acc) }, `📋 ${M.accountName(st, rs.acc)}: операції по днях і де витрачено`));
   add(root, M.shown(st, 'work') ? workCard() : null, M.shown(st, 'debts') ? debtsCard() : null);
 
   if (!sum.count) {

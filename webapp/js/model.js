@@ -270,6 +270,82 @@ export function accountBalances(records, st) {
   });
 }
 
+// ---------- Екран картки: операції по днях і залишок ----------
+
+/** Як запис змінює залишок рахунку accId (у його валюті); 0 — не стосується. */
+export function accountEffect(r, accId, currency) {
+  if (r.t === 'e') return r.acc === accId && r.c === currency ? -r.a : 0;
+  if (r.t === 'i') return r.acc === accId && r.c === currency ? r.a : 0;
+  if (r.t === 'x') {
+    let v = 0;
+    if (r.acc === accId && r.c === currency) v -= r.a;
+    if (r.to === accId && (r.c2 || r.c) === currency) v += r.a2 || r.a;
+    return v;
+  }
+  if (r.t === 'd') return r.acc === accId && r.c === currency ? (r.dir === 'give' ? -r.a : r.a) : 0;
+  return 0;
+}
+
+const touchesAcc = (r, accId) => r.acc === accId || (r.t === 'x' && r.to === accId);
+
+/**
+ * Операції рахунку по днях (новіші першими) і залишок на кінець кожного дня. Залишок рахуємо назад
+ * від поточного; якщо того дня є операція Моно — беремо залишок, який повідомив банк (він точніший).
+ * → [{ d, rows, end, spent, income }]
+ */
+export function accountDays(records, st, accId, range) {
+  const acc = accountById(st, accId);
+  if (!acc) return [];
+  const cur = acc.currency;
+  const now = accountBalances(records, st).find((a) => a.id === accId);
+  let running = now.bank ?? now.balance;
+  const mine = records.filter((r) => touchesAcc(r, accId))
+    .sort((a, b) => (a.d === b.d ? (b.ca || 0) - (a.ca || 0) : a.d < b.d ? 1 : -1));
+  const days = [];
+  for (let i = 0; i < mine.length;) {
+    const d = mine[i].d;
+    if (d < range.from) break;
+    const rows = [];
+    let bankEnd = null;
+    while (i < mine.length && mine[i].d === d) {
+      const r = mine[i++];
+      rows.push(r);
+      if (bankEnd == null && r.src === 'mono') {
+        if (r.acc === accId && Number.isInteger(r.bal)) bankEnd = r.bal;
+        else if (r.t === 'x' && r.to === accId && Number.isInteger(r.bal2)) bankEnd = r.bal2;
+      }
+    }
+    const end = bankEnd ?? running;
+    running = end - rows.reduce((x, r) => x + accountEffect(r, accId, cur), 0); // = кінець попереднього дня
+    if (d <= range.to) {
+      let spent = 0;
+      let income = 0;
+      for (const r of rows) {
+        if (!countable(r) || r.acc !== accId || r.c !== cur) continue;
+        if (r.t === 'e') spent += r.a; else income += r.a;
+      }
+      days.push({ d, rows, end, spent, income });
+    }
+  }
+  return days;
+}
+
+/** Де витрачено: магазин / сервіс (опис Моно або нотатка), найбільші суми першими. */
+export const placeOf = (r) => ((r.src === 'mono' ? monoDesc(r) : r.n) || r.cat || '').trim();
+export function placesSummary(records, filter = null) {
+  const m = new Map();
+  for (const r of records) {
+    if (r.t !== 'e' || !countable(r) || (filter && !filter(r))) continue;
+    const place = placeOf(r);
+    const key = place.toLowerCase();
+    const g = m.get(key) || { key, place, sum: 0, n: 0 };
+    g.sum += r.a;
+    g.n++;
+    m.set(key, g);
+  }
+  return [...m.values()].sort((a, b) => b.sum - a.sum);
+}
+
 /** Борги по людях: >0 — людина винна мені, <0 — я винен. */
 export function debtsByPerson(records, now = today()) {
   const map = new Map();

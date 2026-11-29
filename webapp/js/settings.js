@@ -13,6 +13,7 @@ import { VERSION } from './version.js';
 import { openMonoConnect, openMonoCards, syncNow, disconnectMono, openMonoHistory, historyJob, historyMinutesLeft, markReversals } from './mono.js';
 import { openTemplateEditor, openEditor } from './editor.js';
 import { openBackupHelp } from './overview.js';
+import { openAccountView } from './account.js';
 
 const row = (label, control) => h('div', { class: 'row' }, h('span', {}, label), control);
 const listBtn = (label, onclick, extra = '') => h('button', { class: `list-btn ${extra}`, onclick }, label);
@@ -176,6 +177,10 @@ function openAccountEditor(acc) {
   const isNew = !acc;
   const d = acc ? { ...acc } : { id: 'acc_' + C.newId().slice(0, 10), name: '', currency: st.currency, start: 0 };
   const sheet = openSheet(isNew ? 'Новий рахунок' : 'Рахунок');
+  if (!isNew) {
+    sheet.body.append(h('button', { type: 'button', class: 'btn ghost', onclick: () => { sheet.close(); openAccountView(d.id); } },
+      '📋 Операції по днях і аналіз витрат'));
+  }
   const name = h('input', { type: 'text', maxlength: 40, placeholder: 'Напр. 💳 Приват Універсальна', value: d.name });
   const start = h('input', { inputmode: 'decimal', placeholder: '0', value: d.start ? (d.start < 0 ? '-' : '') + R.amountToInput(Math.abs(d.start)) : '' });
   let currency = d.currency;
@@ -497,6 +502,33 @@ function openOwnCards() {
       h('p', { class: 'hint small' }, 'Немає потрібного? Додай рахунок у Налаштування → Рахунки (тієї ж валюти).'));
   }
 
+  /** Усі операції з цим отримувачем: дата, час, картка, сума — щоб згадати, чи це був ти. */
+  function showOps(key, label) {
+    const ops = state.records.filter((r) => r.src === 'mono' && M.ruleKey(M.monoDesc(r)) === key)
+      .sort((a, b) => (a.d === b.d ? (b.ca || 0) - (a.ca || 0) : a.d < b.d ? 1 : -1));
+    const sums = new Map();
+    for (const r of ops) {
+      const k = `${r.t === 'i' || (r.t === 'x' && r.to === r.acc) ? 'in' : 'out'}|${r.c}`;
+      sums.set(k, (sums.get(k) || 0) + r.a);
+    }
+    const total = [...sums].map(([k, a]) => { const [dir, c] = k.split('|'); return `${dir === 'in' ? 'від нього' : 'йому'} ${money(dir === 'in' ? a : -a, c, true)}`; }).join(' · ');
+    const view = openSheet(`«${label}»`);
+    view.body.append(
+      h('p', { class: 'hint' }, `${ops.length} операцій: ${total}`),
+      h('div', { class: 'card' }, ops.map((r) => {
+        const isX = r.t === 'x';
+        const inc = r.t === 'i';
+        const card = M.accountName(st, r.acc);
+        const time = r.ca ? new Date(r.ca).toTimeString().slice(0, 5) : '';
+        const kind = isX ? `↔ ${M.accountName(st, r.acc)} → ${M.accountName(st, r.to)}` : r.rv ? '↩️ скасовано' : r.cat;
+        return h('button', { class: 'tx', onclick: () => openEditor(r) },
+          h('div', { class: 'tx-main' },
+            h('div', { class: 'tx-cat' }, `${R.fmtDayTitle(r.d)}${time ? ', ' + time : ''}`),
+            h('div', { class: 'tx-note' }, [isX ? '' : card, kind, r.cm ? '💬 ' + r.cm.split('\n')[0] : ''].filter(Boolean).join(' · '))),
+          h('div', { class: `tx-amt ${isX ? 'neutral' : inc ? 'income' : ''}` }, money(inc ? r.a : -r.a, r.c, true)));
+      })));
+  }
+
   function addRule(key, label, accId, btn) {
     st.rules[key] = { t: 'x', to: accId };
     busy(btn, 'Зберігаю…', async () => {
@@ -510,6 +542,7 @@ function openOwnCards() {
 
   function draw() {
     const rules = Object.entries(st.rules).filter(([, r]) => r.t === 'x');
+    const catRules = Object.entries(st.rules).filter(([, r]) => r.t !== 'x');
     // кандидати: отримувачі з «Перекази…» серед операцій Моно, найчастіші
     const groups = new Map();
     for (const r of state.records) {
@@ -517,8 +550,9 @@ function openOwnCards() {
       const label = M.monoDesc(r);
       const key = M.ruleKey(label);
       if (!key || st.rules[key]) continue;
-      const g = groups.get(key) || { key, label, n: 0, c: r.c };
+      const g = groups.get(key) || { key, label, n: 0, c: r.c, last: '' };
       g.n++;
+      if (r.d > g.last) g.last = r.d;
       groups.set(key, g);
     }
     const cand = [...groups.values()].sort((a, b) => b.n - a.n).slice(0, 25);
@@ -536,15 +570,21 @@ function openOwnCards() {
         st.mono ? h('button', { class: 'link small', onclick: () => { sheet.close(); openMonoCards(); } }, '💳 Підключити ще картку Моно (напр. доларову)') : null,
         h('p', { class: 'hint small' }, '💳 «Приват я», «А-Банк я» — на твій рахунок у тому банку.')),
       h('div', { class: 'field-label' }, 'Це я? (з «Перекази людям» і «від людей»)'),
+      h('p', { class: 'hint small' }, 'Натисни на ім’я — побачиш усі операції з ним: дату, час, картку і суму.'),
       cand.length
         ? h('div', { class: 'card' }, cand.map((g) => h('div', { class: 'list-row' },
-          h('span', { class: 'grow' }, g.label, h('span', { class: 'hint small' }, `  ×${g.n}`)),
+          h('button', { class: 'grow link-row', onclick: () => showOps(g.key, g.label) },
+            g.label, h('span', { class: 'hint small' }, `  ×${g.n} · ${g.last ? R.fmtDate(g.last) : ''} ›`)),
           h('button', { class: 'btn small', onclick: (e) => { const b = e.currentTarget; pickAccount(g.label, g.c, (acc) => addRule(g.key, g.label, acc, b)); } }, 'Це я'))))
         : h('p', { class: 'hint small' }, 'Немає отримувачів, яких ще не розібрано.'),
+      catRules.length ? h('div', { class: 'field-label' }, 'Правила категорій («Запам’ятати»)') : null,
+      catRules.length ? h('div', { class: 'card' }, catRules.map(([key, r]) => h('div', { class: 'list-row' },
+        h('button', { class: 'grow link-row', onclick: () => showOps(key, key) }, `«${key}» → ${r.cat} ›`),
+        h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕')))) : null,
       h('div', { class: 'field-label' }, 'Мої картки (правила)'),
       rules.length
         ? h('div', { class: 'card' }, rules.map(([key, r]) => h('div', { class: 'list-row' },
-          h('span', { class: 'grow' }, `«${key}» → ${M.accountName(st, r.to) || '?'}`),
+          h('button', { class: 'grow link-row', onclick: () => showOps(key, key) }, `«${key}» → ${M.accountName(st, r.to) || '?'} ›`),
           h('button', { class: 'chip-x', 'aria-label': 'Прибрати', onclick: async () => { delete st.rules[key]; await saveSettings(); draw(); } }, '✕'))))
         : h('p', { class: 'hint small' }, 'Поки немає.'),
       h('form', {
@@ -682,7 +722,7 @@ export function renderSettings(root) {
   root.append(...section('🏦 Монобанк', ...(m ? [
     row('Картки', h('b', {}, Object.values(m.accounts).map((a) => M.accountName(st, a.acc)).join(', '))),
     row('Зв’язок', h('span', { class: 'hint' }, m.via === 'proxy' ? 'через сервер (Cloudflare)' : 'напряму з телефона')),
-    row('Правила категорій', h('span', {}, String(Object.keys(st.rules).length),
+    row(h('button', { class: 'link-row', onclick: openOwnCards }, 'Правила категорій і мої картки ›'), h('span', {}, String(Object.keys(st.rules).length),
       Object.keys(st.rules).length ? h('button', { class: 'link small', onclick: async () => { st.rules = {}; await saveSettings(); nav.rerender(); } }, 'очистити') : null)),
     listBtn('🔄 Синхронізувати зараз (31 день)', () => syncNow({ days: 31 })),
     listBtn(historyJob() ? `▶️ Імпорт історії: продовжити (~${historyMinutesLeft()} хв)` : '📥 Підтягнути історію (рік або вся)', openMonoHistory),
